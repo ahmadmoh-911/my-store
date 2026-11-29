@@ -2,7 +2,7 @@
  * Admin Portal stylesheet.
  *
  * Separate file, and separate bundle, from the Store Hub customer app: this
- * portal is meant to be hosted on its own origin (see ADMIN_PORTAL.md), so it
+ * portal is meant to be hosted on its own origin (see docs/ADMIN_PORTAL.md), so it
  * carries its own styles rather than sharing the shop's. Nothing here is
  * imported by the customer app.
  *

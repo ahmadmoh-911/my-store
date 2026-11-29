@@ -16,7 +16,7 @@
  * For the cross-origin shape the backend must list this portal's origin in
  * `STOREHUB_CORS_ORIGINS`, and both origins must be under the same registrable
  * domain: the session cookie is `SameSite=Lax`, which a cross-*site* request
- * would not send. See ADMIN_PORTAL.md.
+ * would not send. See docs/ADMIN_PORTAL.md.
  *
  * No production domain is hardcoded here on purpose — one has not been chosen,
  * and inventing an unowned hostname is worse than an obvious empty value.

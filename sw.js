@@ -405,6 +405,10 @@ self.addEventListener('fetch', (event) => {
   // shell. Serving its files stale-while-revalidate meant every redeploy left
   // the operator on the previous admin.js until a second reload.
   if (url.pathname.startsWith('/admin/') || url.pathname === '/admin') return;
+  // The other page folders (privacy, terms, Android download) are plain online
+  // pages too. Left to handleNavigate they would fall back to the shop's shell
+  // when offline, and the download page would never see a fresh build.
+  if (/^\/(privacy|terms|download)(\/|\.html$|$)/.test(url.pathname)) return;
 
   if (request.mode === 'navigate') {
     event.respondWith(handleNavigate(request));
