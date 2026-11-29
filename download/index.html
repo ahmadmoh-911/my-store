@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تحميل تطبيق أندرويد — Store Hub</title>
+<link rel="stylesheet" href="/fonts/fonts.css">
+<link rel="icon" type="image/png" href="/icons/favicon-32.png">
+<style>
+:root{--bg:#0f0f12;--card:#17171c;--ink:#ecebef;--muted:#a3a1ab;--line:#2a2a31;--accent:#ff2d55}
+@media (prefers-color-scheme: light){:root{--bg:#f6f5f2;--card:#fff;--ink:#1b1a1f;--muted:#5d5a66;--line:#e3e1dc;--accent:#d61f45}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:'Cairo','IBM Plex Sans Arabic',system-ui,sans-serif;line-height:1.85}
+main{max-width:620px;margin:0 auto;padding:40px 16px 64px}
+.head{display:flex;align-items:center;gap:14px}.head img{width:64px;height:64px;border-radius:16px}
+h1{font-size:1.6rem;margin:0}.meta{color:var(--muted);font-size:.95rem}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:6px 20px 16px;margin-top:18px}
+h2{font-size:1.1rem;margin:16px 0 6px;color:var(--accent)}
+.btn{display:flex;align-items:center;justify-content:center;gap:10px;margin-top:22px;height:56px;border-radius:14px;background:var(--accent);color:#fff;font-weight:700;font-size:1.05rem;text-decoration:none}
+.btn[aria-disabled="true"]{background:var(--line);color:var(--muted);pointer-events:none}
+#status{margin-top:8px;color:var(--muted);font-size:.9rem;text-align:center}
+ol{padding-inline-start:22px}li{margin:4px 0}a{color:var(--accent)}
+footer{margin-top:32px;color:var(--muted);font-size:.85rem}
+</style>
+</head>
+<body><main>
+<div class="head"><img src="/icons/icon-192.png" alt=""><div><h1>تطبيق متجري لأندرويد</h1><div class="meta">نفس الحساب ونفس البيانات اللي على الموقع</div></div></div>
+
+<a class="btn" id="get" href="/download/storehub.apk">تحميل التطبيق (APK)</a>
+<p id="status"></p>
+
+<section>
+<h2>طريقة التثبيت</h2>
+<ol>
+<li>اضغط زر التحميل وافتح الملف بعد ما يخلص.</li>
+<li>إذا طلع تنبيه "مصدر غير معروف"، اسمح للمتصفح بتثبيت التطبيقات مرة وحدة.</li>
+<li>افتح التطبيق وسجّل دخول بنفس حساب جوجل وكود التفعيل.</li>
+</ol>
+</section>
+
+<section>
+<h2>ما عندك أندرويد؟</h2>
+<p>افتح <a href="/">الموقع</a> من المتصفح واختار "إضافة للشاشة الرئيسية"، وبيشتغل كتطبيق على آيفون والكمبيوتر كمان.</p>
+</section>
+
+<footer><a href="/privacy">سياسة الخصوصية</a> · <a href="/terms">شروط الاستخدام</a> · <a href="/">العودة للتطبيق</a></footer>
+</main>
+<script src="/download/download.js"></script>
+</body>
+</html>

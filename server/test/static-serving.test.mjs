@@ -83,6 +83,16 @@ const ALLOWED = [
   ['/icons/icon-192.png', 'image/png'],
   ['/admin/', 'text/html'],
   ['/admin', 'text/html'],
+  // Every public page has its own folder and a clean URL.
+  ['/privacy', 'text/html'],
+  ['/privacy/', 'text/html'],
+  ['/terms', 'text/html'],
+  ['/download', 'text/html'],
+  ['/download/', 'text/html'],
+  ['/download/download.js', 'javascript'],
+  // Google's consent screen still links to the old file names.
+  ['/privacy.html', 'text/html'],
+  ['/terms.html', 'text/html'],
 ];
 
 const FORBIDDEN = [
@@ -113,6 +123,16 @@ const FORBIDDEN = [
   // page: only the exact paths `/admin` and `/admin/` are rewritten to it.
   '/js/admin',
   '/css/admin',
+  '/js/download',
+  // An APK is served from download/ only, and only one level deep.
+  '/js/storehub.apk',
+  '/download/nested/storehub.apk',
+  // The Android source folder is never served.
+  '/apk/twa-manifest.json',
+  '/apk/README.md',
+  // No assetlinks file has been published yet, so the alias is a plain 404.
+  '/.well-known/assetlinks.json',
+  '/.well-known/other.json',
   // Percent-encoded because a raw non-ASCII request line is rejected by the
   // HTTP client before it ever reaches the server; the server decodes once.
   '/%D9%85%D8%AA%D8%AC%D8%B1%D9%8A.apk',
@@ -170,5 +190,37 @@ test('STATIC: the API plane is untouched', async () => {
     assert.equal(JSON.parse(res.bytes.toString('utf8')).authenticated, false);
   } finally {
     server.close();
+  }
+});
+
+test('STATIC: a published APK downloads as an attachment, and assetlinks is served at its fixed path', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const root = mkdtempSync(path.join(tmpdir(), 'storehub-web-'));
+  mkdirSync(path.join(root, 'download'));
+  writeFileSync(path.join(root, 'download', 'storehub.apk'), 'PK-fake-apk');
+  writeFileSync(path.join(root, 'download', 'assetlinks.json'), '[]');
+  writeFileSync(path.join(root, 'stray.apk'), 'PK');
+  const config = { ...loadConfig({ NODE_ENV: 'test' }), webRoot: root };
+  const handler = createRequestHandler({ licenseService: fakeLicense, authService: fakeAuth, config, log: () => {} });
+  const { server, base } = await listen(handler);
+  try {
+    const apk = await new Promise((resolve, reject) => {
+      httpRequest(base + '/download/storehub.apk', (res) => { res.resume(); res.on('end', () => resolve(res)); }).on('error', reject).end();
+    });
+    assert.equal(apk.statusCode, 200);
+    assert.equal(apk.headers['content-type'], 'application/vnd.android.package-archive');
+    assert.equal(apk.headers['content-disposition'], 'attachment; filename="storehub.apk"');
+    assert.equal(apk.headers['cache-control'], 'no-cache');
+
+    const links = await request(base, '/.well-known/assetlinks.json');
+    assert.equal(links.status, 200);
+    assert.ok(links.contentType.includes('application/json'));
+
+    const stray = await request(base, '/stray.apk');
+    assert.equal(stray.status, 404, 'an APK outside download/ is never served');
+  } finally {
+    server.close();
+    rmSync(root, { recursive: true, force: true });
   }
 });
