@@ -1,7 +1,7 @@
 # Store Hub — Licence backend Dockerfile
 # Multi-stage build: compile nothing (pure Node), just copy and run.
 # Required env: SUPABASE_DB_URL, STOREHUB_PEPPER, GOOGLE_* (for auth),
-# STOREHUB_ADMIN_SUB (for admin portal). See ENV_VARIABLES.md.
+# STOREHUB_ADMIN_SUB (for admin portal). See docs/ENV_VARIABLES.md.
 
 FROM node:22-alpine
 
@@ -16,12 +16,15 @@ COPY server/src ./src
 COPY server/supabase ./supabase
 
 # Copy web assets served by the backend (app shell + admin portal)
-COPY index.html manifest.json sw.js privacy.html terms.html ./
+COPY index.html manifest.json sw.js ./
 COPY css ./css
 COPY fonts ./fonts
 COPY icons ./icons
 COPY js ./js
 COPY admin ./admin
+COPY privacy ./privacy
+COPY terms ./terms
+COPY download ./download
 COPY vendor ./vendor
 
 # Non-root user for security

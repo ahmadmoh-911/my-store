@@ -21,3 +21,13 @@ server/data/
 *.db
 *.db-wal
 *.db-shm
+
+# The published Android build is the one APK that is committed.
+!download/storehub.apk
+
+# Android signing keys never leave the machine that built the APK.
+apk/*.keystore
+apk/*.jks
+apk/app/
+apk/build/
+apk/.gradle/

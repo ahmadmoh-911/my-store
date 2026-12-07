@@ -484,18 +484,41 @@ const MIME_TYPES = {
   '.ttf': 'font/ttf',
   '.eot': 'application/vnd.ms-fontobject',
   '.webmanifest': 'application/manifest+json',
+  '.apk': 'application/vnd.android.package-archive',
 };
 
 function getMimeType(ext) {
   return MIME_TYPES[ext.toLowerCase()] || 'application/octet-stream';
 }
 
+/**
+ * Page folders: each is one public page with a clean URL. `/admin`, `/admin/`
+ * and `/admin/index.html` all serve `admin/index.html`, and the same for the
+ * others. The shop itself stays at `/` so its service worker keeps scope `/`.
+ */
+const PAGE_DIRS = Object.freeze(['admin', 'privacy', 'terms', 'download']);
+
+/**
+ * Old URLs that must keep working: Google's OAuth consent screen links to
+ * `/privacy.html` and `/terms.html`.
+ */
+const PAGE_ALIASES = Object.freeze({ '/privacy.html': 'privacy', '/terms.html': 'terms' });
+
+/**
+ * Digital Asset Links for the Android app (apk/README.md). Android fetches it at
+ * this fixed dotted path; the file itself lives in `download/` so the dotfile
+ * rule below never has to bend. Absent file: a plain 404.
+ */
+const FILE_ALIASES = Object.freeze({ '/.well-known/assetlinks.json': 'download/assetlinks.json' });
+
 /** Folders whose contents may be served, and only with an allowed extension. */
-const ALLOWED_DIRS = Object.freeze(['css', 'fonts', 'icons', 'js', 'vendor', 'admin']);
+const ALLOWED_DIRS = Object.freeze(['css', 'fonts', 'icons', 'js', 'vendor', ...PAGE_DIRS]);
 
 /** Exactly these root files are served, by literal name. */
-// privacy.html / terms.html: public pages Google's OAuth consent screen links to.
-const ALLOWED_ROOT_FILES = Object.freeze(['index.html', 'manifest.json', 'sw.js', 'privacy.html', 'terms.html']);
+const ALLOWED_ROOT_FILES = Object.freeze(['index.html', 'manifest.json', 'sw.js']);
+
+/** The Android build is served from `download/` and nowhere else. */
+const APK_DIR = 'download';
 
 /** The only extensions any served file may carry. */
 const ALLOWED_EXTS = Object.freeze([
@@ -530,11 +553,15 @@ async function resolveStaticFile(urlPath, webRoot) {
   if (decoded.includes('..') || decoded.includes('\\') || decoded.includes('\0')) return null;
 
   let safePath = path.normalize(decoded).replace(/^[/\\]+/, '');
-  // `/admin` and `/admin/` both mean the admin page, served from its own folder.
-  // Exact match only: `/js/admin` is a request for a file named `admin`, not the
-  // admin page, and must not be rewritten into one.
-  if (decoded === '/admin' || decoded === '/admin/') {
-    safePath = path.join('admin', 'index.html');
+  // `/admin` and `/admin/` mean the admin page, served from its own folder; the
+  // same for every page folder. Exact match only: `/js/admin` is a request for
+  // a file named `admin`, not the admin page, and must not be rewritten into one.
+  const pageDir = PAGE_ALIASES[decoded]
+    || PAGE_DIRS.find((d) => decoded === `/${d}` || decoded === `/${d}/`);
+  if (FILE_ALIASES[decoded]) {
+    safePath = FILE_ALIASES[decoded];
+  } else if (pageDir) {
+    safePath = path.join(pageDir, 'index.html');
   } else if (safePath === '' || safePath.endsWith('/')) {
     safePath = path.join(safePath, 'index.html');
   }
@@ -545,7 +572,8 @@ async function resolveStaticFile(urlPath, webRoot) {
   if (!isRootFile && !inAllowedDir) return null;
   if (parts.some((p) => p.startsWith('.'))) return null;
   const ext = path.extname(safePath).toLowerCase();
-  if (!ALLOWED_EXTS.includes(ext)) return null;
+  const isApk = ext === '.apk' && parts.length === 2 && parts[0] === APK_DIR;
+  if (!ALLOWED_EXTS.includes(ext) && !isApk) return null;
 
   const resolvedRoot = await realpath(webRoot).catch(() => webRoot);
   const resolved = path.resolve(resolvedRoot, safePath);
@@ -636,6 +664,11 @@ async function tryServeStatic(req, res, urlPath, cfg, cors, now) {
   // and the worker's own network fetches on the previous build for up to an
   // hour. Fonts, icons and the vendored libraries change only with a release.
   headers['cache-control'] = REVALIDATE_EXTS.has(ext) ? 'no-cache' : 'public, max-age=86400';
+  if (ext === '.apk') {
+    // A new build keeps the same name, so never let a stale one be served.
+    headers['cache-control'] = 'no-cache';
+    headers['content-disposition'] = `attachment; filename="${path.basename(target)}"`;
+  }
   if (req.method === 'HEAD') {
     res.writeHead(200, { ...headers, 'content-length': stats.size });
     res.end();

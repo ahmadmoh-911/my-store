@@ -6,6 +6,7 @@
 **/.env.*
 !.env.example
 *.apk
+!download/storehub.apk
 *.aab
 dist
 data

@@ -149,3 +149,17 @@ test('SW-API: only the app shell navigation is cached as the offline document', 
   }
   assert.deepEqual(adminWorker.puts, [], 'an admin request must not replace the app shell');
 });
+
+test('SW-API: the public page folders bypass the worker; the shop shell does not', () => {
+  const { fetchHandler } = loadWorker();
+  const pages = ['/privacy', '/privacy/', '/privacy.html', '/terms', '/terms.html', '/download', '/download/', '/download/download.js', '/download/storehub.apk'];
+  for (const p of pages) {
+    const { respondWithCalled } = dispatch(fetchHandler, { method: 'GET', url: ORIGIN + p, mode: 'navigate' });
+    assert.equal(respondWithCalled, false, `${p} is an online page and must not fall back to the shop shell`);
+  }
+  // Prefix match only on whole segments: a module named like a page is still the shop's.
+  for (const p of ['/', '/index.html', '/js/download.js', '/downloads']) {
+    const { respondWithCalled } = dispatch(fetchHandler, { method: 'GET', url: ORIGIN + p, mode: p.startsWith('/js') ? 'cors' : 'navigate' });
+    assert.equal(respondWithCalled, true, `${p} stays with the worker`);
+  }
+});

@@ -38,7 +38,7 @@
  *   - `drive.file` limits what the token can reach to files the app created;
  *   - revoking at Google immediately kills it here.
  *
- * `tests/drive.test.mjs` asserts each of those, and `DRIVE_BACKUP.md` documents
+ * `tests/drive.test.mjs` asserts each of those, and `docs/DRIVE_BACKUP.md` documents
  * the trade-off rather than hiding it.
  */
 

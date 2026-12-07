@@ -5,11 +5,11 @@ codes, suspends and reactivates licences, and reads licence metadata. It is a
 **separate application** from the Store Hub point-of-sale app, and this document
 is the argument for why that separation is structural rather than cosmetic.
 
-- Code: [`admin/`](admin/) — four files, no build step, no dependencies.
-- Backend: [`server/src/admin-authorization.js`](server/src/admin-authorization.js)
-  (the guard), [`server/src/admin-service.js`](server/src/admin-service.js)
-  (licence operations), routes in [`server/src/http.js`](server/src/http.js).
-- Tests: [`server/test/admin.test.mjs`](server/test/admin.test.mjs) — 38 tests.
+- Code: [`admin/`](../admin/) — four files, no build step, no dependencies.
+- Backend: [`server/src/admin-authorization.js`](../server/src/admin-authorization.js)
+  (the guard), [`server/src/admin-service.js`](../server/src/admin-service.js)
+  (licence operations), routes in [`server/src/http.js`](../server/src/http.js).
+- Tests: [`server/test/admin.test.mjs`](../server/test/admin.test.mjs) — 38 tests.
 - Customer-facing background: [GOOGLE_AUTH.md](GOOGLE_AUTH.md).
 
 ---
@@ -43,12 +43,12 @@ separate. Conflating them is the mistake that turns an admin panel into a
 customer feature.
 
 **Authentication** — "is this a real Google account with a live session?"
-Owned by [`server/src/auth-service.js`](server/src/auth-service.js): OAuth 2.0
+Owned by [`server/src/auth-service.js`](../server/src/auth-service.js): OAuth 2.0
 authorization code + PKCE (S256), a server-side state and verifier with a
 10-minute TTL, then an opaque session token in an `HttpOnly` cookie.
 
 **Authorisation** — "may *this* account operate licences?"
-Owned by [`server/src/admin-authorization.js`](server/src/admin-authorization.js).
+Owned by [`server/src/admin-authorization.js`](../server/src/admin-authorization.js).
 The grant is a list of Google account `sub` values in the environment. That is
 the entire grant: no password, no API token, no shared secret to leak.
 
@@ -265,7 +265,7 @@ shop     example.com            ->  the Store Hub PWA (unchanged)
 ```
 
 Point the portal at the API by editing one line in
-[`admin/config.js`](admin/config.js):
+[`admin/config.js`](../admin/config.js):
 
 ```js
 export const API_BASE = 'https://api.example.com';
