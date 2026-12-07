@@ -497,7 +497,28 @@ async function runScheduledBackup(entitlement) {
   }
 }
 
+/* ------------------------------------------------------------------ *
+ * Effects tier
+ * ------------------------------------------------------------------ */
+
+/**
+ * Turns the moving background and the blurred chrome off on weak phones
+ * (css/ember.css, `html.fx-lite`). Two cores or less, or at most 2 GB of
+ * memory, is where a blurred bar over a moving layer starts to drop frames.
+ * Browsers that do not report a value are treated as capable.
+ */
+export function effectsTier(nav = navigator) {
+  const cores = Number(nav.hardwareConcurrency) || 8;
+  const memory = Number(nav.deviceMemory) || 8;
+  return cores <= 2 || memory <= 2 ? 'lite' : 'full';
+}
+
+function applyEffectsTier() {
+  if (effectsTier() === 'lite') document.documentElement.classList.add('fx-lite');
+}
+
 async function boot() {
+  applyEffectsTier();
   const splash = document.getElementById('boot');
   const shell = document.getElementById('shell');
   const openedAt = performance.now();

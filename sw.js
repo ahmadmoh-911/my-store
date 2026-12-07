@@ -66,7 +66,9 @@
 //       so BUILD must move with it. The cart panel drops the payment picker and
 //       carries the price increase inline.
 // v36 — New test suites added (restock, no-size-products, pdf-export) with mutation proofs; all 2288 tests pass.
-const BUILD = 'v40';
+// v41 — Ember theme stage 1: css/ember.css and the Alexandria display face
+//       join PRECACHE, so BUILD moves with it.
+const BUILD = 'v41';
 const CACHE_PREFIX = 'saher-shell-';
 const CACHE = `${CACHE_PREFIX}${BUILD}`;
 
@@ -84,6 +86,7 @@ const PRECACHE = [
   './css/components.css',
   './css/screens.css',
   './css/invoice-sheet.css',
+  './css/ember.css',
 
   './js/main.js',
   './js/icons.js',
@@ -155,6 +158,12 @@ const PRECACHE = [
   './vendor/chart.umd.js',
 
   './fonts/fonts.css',
+  './fonts/alexandria-arabic-700-normal.woff2',
+  './fonts/alexandria-arabic-800-normal.woff2',
+  './fonts/alexandria-arabic-900-normal.woff2',
+  './fonts/alexandria-latin-700-normal.woff2',
+  './fonts/alexandria-latin-800-normal.woff2',
+  './fonts/alexandria-latin-900-normal.woff2',
   './fonts/cairo-arabic-400-normal.woff2',
   './fonts/cairo-arabic-500-normal.woff2',
   './fonts/cairo-arabic-600-normal.woff2',

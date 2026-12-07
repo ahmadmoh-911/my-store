@@ -13,7 +13,7 @@
 
   <!-- PWA / installability -->
   <link rel="manifest" href="manifest.json" />
-  <meta name="theme-color" content="#6B1D2F" />
+  <meta name="theme-color" content="#050304" />
   <meta name="color-scheme" content="light" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16.png" />
@@ -36,6 +36,8 @@
        file: it is the only view with its own layout vocabulary, and it was the
        one that shipped with no styles at all. -->
   <link rel="stylesheet" href="css/invoice-sheet.css" />
+  <!-- Ember theme: loaded last, it only overrides the files above. -->
+  <link rel="stylesheet" href="css/ember.css" />
 </head>
 <body>
   <!-- Boot splash: shown until the first screen is rendered, then removed.
