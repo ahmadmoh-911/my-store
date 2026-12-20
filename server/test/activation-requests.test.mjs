@@ -483,3 +483,29 @@ test('10. googleSub from client is stored verbatim; service does not verify it',
   );
   assert.equal(result.request.googleSub, 'totally-fake-sub');
 });
+
+/** ---------------------------------------------------------------- *
+ *  11 · the production client is synchronous and returns bare rows
+ * ---------------------------------------------------------------- */
+
+test('11. works with the synchronous production client (query returns the row array)', async () => {
+  const inner = mockPg();
+  // pg.js returns the rows themselves, synchronously, not `{ rows }`.
+  const syncClient = {
+    query(sql, params) {
+      let out;
+      let err;
+      inner.query(sql, params).then((r) => { out = r; }, (e) => { err = e; });
+      return { then: (res, rej) => Promise.resolve().then(() => (err ? rej(err) : res(out.rows))) };
+    },
+  };
+  const service = createActivationRequestService({ pgClient: syncClient, clock: () => Date.parse('2026-11-01T10:00:00.000Z'), log: () => {} });
+  const { request } = await service.submitRequest(validPayload({ id: 'r-sync' }));
+  assert.equal(request.id, 'r-sync');
+  const list = await service.listRequests();
+  assert.equal(list.total, 1);
+  assert.equal(list.requests[0].id, 'r-sync');
+  assert.equal((await service.getRequest('r-sync')).id, 'r-sync');
+  const updated = await service.updateRequest('r-sync', { status: 'completed' });
+  assert.equal(updated.status, 'completed');
+});

@@ -48,6 +48,19 @@ function readText(value, field, max, required) {
 
 /** Builds the activation-request service around a PostgreSQL client. */
 export function createActivationRequestService({ pgClient, clock = () => Date.now(), log = () => {} }) {
+  /**
+   * Runs one statement and always hands back `{ rows }`.
+   *
+   * The production client (pg.js) is synchronous and returns the row array
+   * itself, while node-postgres and the test double return `{ rows }`. Reading
+   * `.rows` off the bare array gave `undefined` and turned every listing into a
+   * 500, so the shape is settled here, once, for every caller below.
+   */
+  async function sql(text, params) {
+    const result = await pgClient.query(text, params);
+    return Array.isArray(result) ? { rows: result } : result;
+  }
+
   /** @returns {number} epoch ms */
   function now() { return Math.trunc(clock()); }
 
@@ -80,7 +93,7 @@ export function createActivationRequestService({ pgClient, clock = () => Date.no
 
     // Idempotency: if a request with this id already exists, return it.
     if (id) {
-      const existing = await pgClient.query(
+      const existing = await sql(
         'SELECT id, type, status, store_name, requester_name, contact, description, ' +
         'app_version, platform, install_id, google_sub, linked_license_id, admin_note, ' +
         'resolved_by, resolved_at, created_at, updated_at ' +
@@ -93,7 +106,7 @@ export function createActivationRequestService({ pgClient, clock = () => Date.no
       }
     }
 
-    const res = await pgClient.query(
+    const res = await sql(
       `INSERT INTO activation_requests (
         id, type, status, store_name, requester_name, contact, description,
         app_version, platform, install_id, google_sub, created_at, updated_at
@@ -136,7 +149,7 @@ export function createActivationRequestService({ pgClient, clock = () => Date.no
     params.push(limit, offset);
 
     const [rows, countResult] = await Promise.all([
-      pgClient.query(
+      sql(
         `SELECT id, type, status, store_name, requester_name, contact, description,
                 app_version, platform, install_id, google_sub, linked_license_id,
                 admin_note, resolved_by, resolved_at, created_at, updated_at
@@ -145,7 +158,7 @@ export function createActivationRequestService({ pgClient, clock = () => Date.no
          LIMIT $${params.length - 1} OFFSET $${params.length}`,
         params
       ),
-      pgClient.query(
+      sql(
         `SELECT COUNT(*) FROM activation_requests ${where}`,
         status ? [status] : []
       ),
@@ -164,7 +177,7 @@ export function createActivationRequestService({ pgClient, clock = () => Date.no
    * Reads one request by id.
    */
   async function getRequest(id) {
-    const res = await pgClient.query(
+    const res = await sql(
       `SELECT id, type, status, store_name, requester_name, contact, description,
                 app_version, platform, install_id, google_sub, linked_license_id,
                 admin_note, resolved_by, resolved_at, created_at, updated_at
@@ -223,7 +236,7 @@ export function createActivationRequestService({ pgClient, clock = () => Date.no
 
     params.push(id);
 
-    const res = await pgClient.query(
+    const res = await sql(
       `UPDATE activation_requests
        SET ${updates.join(', ')}
        WHERE id = $${paramIdx}
@@ -241,7 +254,7 @@ export function createActivationRequestService({ pgClient, clock = () => Date.no
 
   /** Count of requests by status — for the admin dashboard badge. */
   async function countsByStatus() {
-    const res = await pgClient.query(
+    const res = await sql(
       `SELECT status, COUNT(*) AS c FROM activation_requests GROUP BY status`
     );
     const out = {};
