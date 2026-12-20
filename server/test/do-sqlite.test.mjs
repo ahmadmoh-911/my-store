@@ -89,6 +89,16 @@ test('DO: export from one store imports into an empty one, and only an empty one
   const moved = createLicenseRepository(createDurableDb(target), { clock: () => 1 }).findByCodeLookup('look', { includeSecrets: true });
   assert.equal(moved.codeHash, 'hash');
   assert.equal(moved.createdAt, 1000);
+  // The same export again finishes an interrupted import: rows already there
+  // (here every licence, plus an admin account created by signing in first)
+  // are kept, nothing is duplicated.
+  target.exec("INSERT INTO auth_accounts (google_sub, email, created_at, last_login_at) VALUES ('sub1', 'a@b', 1, 1)");
+  exported.tables.auth_accounts = [{ google_sub: 'sub1', email: 'a@b', created_at: 1, last_login_at: 1 }];
+  porter.importData(JSON.parse(JSON.stringify(exported)));
+  assert.equal(target.exec('SELECT COUNT(*) AS n FROM licenses').toArray()[0].n, 1);
+  assert.equal(target.exec('SELECT COUNT(*) AS n FROM auth_accounts').toArray()[0].n, 1);
+  // An export that does not cover the licences already here is refused.
+  exported.tables.licenses = [];
   assert.throws(() => porter.importData(exported), /already has licences/);
 });
 

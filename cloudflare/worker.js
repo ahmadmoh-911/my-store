@@ -66,7 +66,10 @@ export class StoreHub extends DurableObject {
           },
           pgClient: createDurablePgClient(this.ctx.storage.sql),
           checkDatabase: () => this.ctx.storage.sql.exec('SELECT 1').toArray(),
-          dataPorter: createDurableDataPorter(this.ctx.storage.sql),
+          dataPorter: createDurableDataPorter(
+            this.ctx.storage.sql,
+            (fn) => this.ctx.storage.transactionSync(fn),
+          ),
           pkceStore: createDurablePkceStore(this.ctx.storage.sql),
           log: (message, detail) => console.log(message, detail === undefined ? '' : detail),
         });
