@@ -91,3 +91,16 @@ test('DO: export from one store imports into an empty one, and only an empty one
   assert.equal(moved.createdAt, 1000);
   assert.throws(() => porter.importData(exported), /already has licences/);
 });
+
+test('DO: sign-in state survives a restart (new store over the same storage)', async () => {
+  const { createDurablePkceStore } = await import('../src/do-sqlite.js');
+  const sql = fakeStorageSql();
+  applySchemas(sql, ALL_SCHEMAS);
+  createDurablePkceStore(sql).set('st', { verifier: 'v', expiresAt: 99, intent: 'admin' });
+  const after = createDurablePkceStore(sql); // what a restarted object builds
+  assert.equal(after.size, 1);
+  assert.deepEqual(after.get('st'), { verifier: 'v', expiresAt: 99, intent: 'admin' });
+  assert.deepEqual([...after].map(([k]) => k), ['st']);
+  assert.equal(after.delete('st'), true);
+  assert.equal(after.get('st'), undefined);
+});

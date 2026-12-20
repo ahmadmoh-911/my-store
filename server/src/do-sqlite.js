@@ -124,3 +124,40 @@ export function applySchemas(sql, schemas) {
     for (const statement of splitStatements(script)) sql.exec(statement);
   }
 }
+
+/**
+ * The OAuth state → PKCE verifier map (auth-service.js) on the object's own
+ * SQLite, with the Map surface the service uses: get, set, delete, size and
+ * iteration. In memory it was lost whenever the runtime restarted the object
+ * between the two halves of a sign-in, which turned the callback into
+ * "invalid or expired state".
+ *
+ * @param {Parameters<typeof createDurableDb>[0]} sql
+ */
+export function createDurablePkceStore(sql) {
+  const rows = () => sql.exec('SELECT state, payload FROM oauth_pending').toArray();
+  return {
+    get(state) {
+      const row = sql.exec('SELECT payload FROM oauth_pending WHERE state = ?', state).toArray()[0];
+      return row ? JSON.parse(row.payload) : undefined;
+    },
+    set(state, entry) {
+      sql.exec(
+        'INSERT OR REPLACE INTO oauth_pending (state, payload, expires_at) VALUES (?, ?, ?)',
+        state, JSON.stringify(entry), Number(entry.expiresAt) || 0,
+      );
+      return this;
+    },
+    delete(state) {
+      const cursor = sql.exec('DELETE FROM oauth_pending WHERE state = ?', state);
+      cursor.toArray();
+      return cursor.rowsWritten > 0;
+    },
+    get size() {
+      return Number(sql.exec('SELECT COUNT(*) AS n FROM oauth_pending').toArray()[0].n);
+    },
+    *[Symbol.iterator]() {
+      for (const row of rows()) yield [row.state, JSON.parse(row.payload)];
+    },
+  };
+}
