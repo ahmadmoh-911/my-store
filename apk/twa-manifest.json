@@ -1,6 +1,6 @@
 {
   "packageId": "com.jamra.storehub",
-  "host": "storehub-73p4.onrender.com",
+  "host": "my-store.ahmadmoh911.workers.dev",
   "name": "متجري — Store Hub",
   "launcherName": "متجري",
   "display": "standalone",
@@ -14,8 +14,8 @@
   "backgroundColor": "#08080A",
   "enableNotifications": false,
   "startUrl": "/",
-  "iconUrl": "https://storehub-73p4.onrender.com/icons/icon-512.png",
-  "maskableIconUrl": "https://storehub-73p4.onrender.com/icons/icon-maskable-512.png",
+  "iconUrl": "https://my-store.ahmadmoh911.workers.dev/icons/icon-512.png",
+  "maskableIconUrl": "https://my-store.ahmadmoh911.workers.dev/icons/icon-maskable-512.png",
   "splashScreenFadeOutDuration": 300,
   "signingKey": {
     "path": "./storehub-release.keystore",
@@ -25,7 +25,7 @@
   "appVersionCode": 1,
   "shortcuts": [],
   "generatorApp": "bubblewrap-cli",
-  "webManifestUrl": "https://storehub-73p4.onrender.com/manifest.json",
+  "webManifestUrl": "https://my-store.ahmadmoh911.workers.dev/manifest.json",
   "fallbackType": "customtabs",
   "features": {},
   "alphaDependencies": {
@@ -34,7 +34,7 @@
   "enableSiteSettingsShortcut": true,
   "isChromeOSOnly": false,
   "isMetaQuest": false,
-  "fullScopeUrl": "https://storehub-73p4.onrender.com/",
+  "fullScopeUrl": "https://my-store.ahmadmoh911.workers.dev/",
   "minSdkVersion": 21,
   "fingerprints": [],
   "additionalTrustedOrigins": [],

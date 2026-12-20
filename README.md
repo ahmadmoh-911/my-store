@@ -14,7 +14,7 @@
 | `/terms` | شروط الاستخدام | `terms/` |
 | `/api/...` | السيرفر: التفعيل وتسجيل الدخول ودرايف | `server/` |
 
-الرابط الحالي: `https://storehub-73p4.onrender.com` (لو صار في دومين خاص بتضل نفس المسارات).
+الرابط الحالي: `https://my-store.ahmadmoh911.workers.dev` (لو صار في دومين خاص بتضل نفس المسارات).
 الروابط القديمة `/privacy.html` و `/terms.html` لسا شغالة، لأن صفحة موافقة جوجل مربوطة فيها.
 
 ## المجلدات
@@ -41,4 +41,5 @@
 
 ## النشر
 
-كل دفعة على `main` بتنزل تلقائياً على Render (`render.yaml` و `server/Dockerfile`).
+كل دفعة على `main` بتنزل تلقائياً على Cloudflare Workers (مجلد `cloudflare/`، شوف [cloudflare/README.md](cloudflare/README.md)).
+الرابط القديم على Render وروابط GitHub Pages بتحوّل لحالها على الرابط الجديد (`js/legacy-host.js`).

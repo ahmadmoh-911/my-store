@@ -1,18 +1,25 @@
 /*
- * The app used to be served from GitHub Pages
- * (https://ahmadmoh-911.github.io/my-store/). Since the licence server moved to
- * Render, that copy has no backend behind it: /api/* answers 404, so nobody can
- * sign in or activate there. Anyone who still opens the old link — a bookmark,
- * an installed home-screen icon, a shared message — is sent to the live server,
- * keeping the screen they were on (#/pos, #/reports…).
+ * Where the app lives now: Cloudflare Workers.
+ *
+ * It was served before from GitHub Pages (https://ahmadmoh-911.github.io/my-store/)
+ * and then from Render (https://storehub-73p4.onrender.com). Anyone who still
+ * opens one of those links — a bookmark, an installed home-screen icon, a
+ * shared message — is sent to the live site, keeping the screen they were on
+ * (#/pos, #/reports…). Data a shop kept in the browser on an old link stays
+ * there: the move was made without carrying it over.
  *
  * A classic script (not a module) loaded first in <head>, so the redirect
- * happens before the app boots against a server that is not there. It does
- * nothing on any other host: the live server, localhost, or the Android app.
+ * happens before the app boots against the old host. It does nothing on any
+ * other host: the live site, localhost, or the Android app.
  */
 (function () {
-  var LIVE_ORIGIN = 'https://storehub-73p4.onrender.com';
-  if (!/\.github\.io$/i.test(location.hostname)) return;
-  var path = location.pathname.replace(/^\/my-store(\/|$)/i, '/');
+  var LIVE_ORIGIN = 'https://my-store.ahmadmoh911.workers.dev';
+  var host = location.hostname.toLowerCase();
+  var path = location.pathname;
+  if (/\.github\.io$/.test(host)) {
+    path = path.replace(/^\/my-store(\/|$)/i, '/');
+  } else if (host !== 'storehub-73p4.onrender.com') {
+    return;
+  }
   location.replace(LIVE_ORIGIN + path + location.search + location.hash);
 })();
