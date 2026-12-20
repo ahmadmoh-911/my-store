@@ -18,7 +18,15 @@ import path from 'node:path';
  * `process.cwd()`. That is what lets `node server/src/index.js` and
  * `npm start` inside `server/` resolve the same `server/.env` file.
  */
-const SERVER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// Guarded: in a bundled Cloudflare Worker `import.meta.url` is not a file URL.
+// There is no .env file there either (configuration arrives as bindings).
+const SERVER_ROOT = (() => {
+  try {
+    return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  } catch {
+    return process.cwd();
+  }
+})();
 
 /** @returns {string} the absolute path of the env file this server reads. */
 export function envFilePath() {

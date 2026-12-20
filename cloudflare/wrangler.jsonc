@@ -1,0 +1,36 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "my-store",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  // Static files come from public/ (built by build-assets.mjs). Only the API
+  // and /.well-known run the Worker; everything else is served from the edge
+  // without counting against the daily request allowance.
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "none",
+    "run_worker_first": ["/api/*", "/.well-known/*"]
+  },
+
+  // All data lives in one SQLite-backed Durable Object (free plan compatible).
+  "durable_objects": {
+    "bindings": [{ "name": "STORE", "class_name": "StoreHub" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["StoreHub"] }],
+
+  // Non-secret settings. Secrets (STOREHUB_PEPPER, GOOGLE_CLIENT_SECRET, …)
+  // are set in the dashboard or with `wrangler secret put`, never here.
+  "vars": {
+    "NODE_ENV": "production",
+    "STOREHUB_TRUST_PROXY": "true",
+    "STOREHUB_PUBLIC_URL": "https://my-store.ahmadmoh911.workers.dev"
+  },
+
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true }
+}

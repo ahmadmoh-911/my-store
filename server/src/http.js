@@ -72,6 +72,7 @@ function clearSessionCookie(res, config, name = SESSION_COOKIE) {
 
 /** Largest request body accepted. A licence request is a few hundred bytes. */
 const MAX_BODY_BYTES = 16 * 1024;
+const MAX_IMPORT_BYTES = 8 * 1024 * 1024;
 
 /**
  * Routes, and nothing else.
@@ -165,6 +166,9 @@ const ROUTES = Object.freeze([
   { method: 'POST', path: '/api/admin/licenses/:id/revoke', handler: 'adminRevokeLicense', admin: true },
   { method: 'POST', path: '/api/admin/licenses/:id/note', handler: 'adminSetLicenseNote', admin: true },
   { method: 'GET', path: '/api/admin/licenses/:id/events', handler: 'adminListLicenseEvents', admin: true },
+  // One-off move between deployments (see data-porter.js).
+  { method: 'GET', path: '/api/admin/data/export', handler: 'dataExport', admin: true },
+  { method: 'POST', path: '/api/admin/data/import', handler: 'dataImport', admin: true },
 
   // ---- customer Drive backup plane --------------------------------------
   // Every route requires a live customer session (`session: true`). None of them
@@ -1145,6 +1149,30 @@ export function createRequestHandler(deps) {
         return;
       }
 
+      // ---- one-off data move (admin only; the guard above already ran) -----
+      if (route.handler === 'dataExport' || route.handler === 'dataImport') {
+        if (!deps.dataPorter) {
+          throw new LicenseError(ERROR_CODES.INTERNAL_ERROR, { detail: 'data move is not wired' });
+        }
+        if (route.handler === 'dataExport') {
+          const data = await deps.dataPorter.exportData();
+          log('data exported', { by: admin.googleSub });
+          send(res, 200, { ok: true, ...data, serverTime: now }, { ...cors, 'cache-control': 'no-store' });
+          return;
+        }
+        let payload;
+        try {
+          payload = parseJson(await readBody(req, MAX_IMPORT_BYTES));
+          const result = deps.dataPorter.importData(payload);
+          log('data imported', { by: admin.googleSub, ...result });
+          send(res, 200, { ok: true, ...result, serverTime: now }, cors);
+        } catch (err) {
+          if (err instanceof LicenseError) throw err;
+          send(res, 409, errorBody(ERROR_CODES.INVALID_REQUEST, now, err.message), cors);
+        }
+        return;
+      }
+
       // ---- guarded admin licence operations ------------------------------
       // Past this point the caller is an authorised admin (the guard threw
       // otherwise), so these read and write licence metadata only.
@@ -1433,8 +1461,8 @@ export function createRequestHandler(deps) {
  * @param {{licenseService: object, authService: object, adminService: object, activationRequestService?: object, config: object, log?: Function}} deps
  * @returns {{server: import('node:http').Server, listen: (port?: number, host?: string) => Promise<{port: number, host: string}>}}
  */
-export function createLicenseServer({ licenseService, authService, adminService, activationRequestService, driveService, checkDatabase, config, log = () => {} }) {
-  const handle = createRequestHandler({ licenseService, authService, adminService, activationRequestService, driveService, checkDatabase, config, log });
+export function createLicenseServer({ licenseService, authService, adminService, activationRequestService, driveService, checkDatabase, dataPorter, config, log = () => {} }) {
+  const handle = createRequestHandler({ licenseService, authService, adminService, activationRequestService, driveService, checkDatabase, dataPorter, config, log });
   const server = createHttpServer((req, res) => {
     // A handler that throws asynchronously would otherwise take the process
     // down; handle() already converts errors to responses.

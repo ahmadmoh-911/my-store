@@ -12,6 +12,7 @@
  */
 
 import { DatabaseSync } from 'node:sqlite';
+import { DRIVE_SCHEMA } from '../../src/sqlite-schema.js';
 
 import { createDriveRepository } from '../../src/drive-repository.js';
 
@@ -24,16 +25,7 @@ import { createDriveRepository } from '../../src/drive-repository.js';
  * @returns {void}
  */
 export function applyDriveMigrations(db) {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS drive_grants (
-      google_sub     TEXT PRIMARY KEY,
-      refresh_cipher TEXT NOT NULL,
-      scopes         TEXT NOT NULL,
-      granted_at     INTEGER NOT NULL,
-      updated_at     INTEGER NOT NULL,
-      revoked_at     INTEGER
-    );
-  `);
+  db.exec(DRIVE_SCHEMA);
 }
 
 /**
