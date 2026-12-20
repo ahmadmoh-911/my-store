@@ -179,13 +179,16 @@ function validateGoogleConfig(config, intent) {
  *   driveGrantSink?: {recordGrant: (g: {googleSub: string, refreshToken: string, scopes?: string}) => any} | null,
  * }} deps
  */
-export function createAuthService({ authRepository, config, clock, log = () => {}, driveGrantSink = null }) {
+export function createAuthService({ authRepository, config, clock, log = () => {}, driveGrantSink = null, pkceStore: injectedPkceStore = null }) {
   const now = clock;
 
   // In-memory PKCE verifier store (keyed by state). In production with multiple
   // instances this would need a shared store, but for now it's fine.
   /** @type {Map<string, {verifier: string, expiresAt: number, intent: string, drive: boolean}>} */
-  const pkceStore = new Map();
+  // A deployment whose process can be restarted between the two halves of a
+  // sign-in (a Cloudflare Durable Object can be evicted at any moment) passes a
+  // persistent store with the same get/set/delete/size/iteration surface.
+  const pkceStore = injectedPkceStore ?? new Map();
 
   /**
    * Starts the Google OAuth flow.

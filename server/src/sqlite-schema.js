@@ -133,5 +133,18 @@ export const ACTIVATION_REQUESTS_SCHEMA = `
     CREATE INDEX IF NOT EXISTS idx_activation_requests_google_sub ON activation_requests(google_sub);
 `;
 
+/**
+ * Sign-ins in flight (OAuth state → PKCE verifier), kept on disk where the
+ * process may restart between "go to Google" and "back from Google".
+ */
+export const OAUTH_PENDING_SCHEMA = `
+    CREATE TABLE IF NOT EXISTS oauth_pending (
+      state      TEXT PRIMARY KEY,
+      payload    TEXT NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_oauth_pending_expires ON oauth_pending(expires_at);
+`;
+
 /** Everything, in dependency order. */
-export const ALL_SCHEMAS = [LICENSE_SCHEMA, AUTH_SCHEMA, DRIVE_SCHEMA, ACTIVATION_REQUESTS_SCHEMA];
+export const ALL_SCHEMAS = [LICENSE_SCHEMA, AUTH_SCHEMA, DRIVE_SCHEMA, ACTIVATION_REQUESTS_SCHEMA, OAUTH_PENDING_SCHEMA];

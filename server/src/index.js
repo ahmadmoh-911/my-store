@@ -164,6 +164,7 @@ export async function buildApplication(options = {}) {
    });
 
    const authService = createAuthService({
+     pkceStore: options.pkceStore ?? null,
      authRepository: authDb.repo,
      config,
      clock,

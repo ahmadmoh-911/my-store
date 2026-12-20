@@ -27,7 +27,7 @@ import { createLicenseRepository } from '../server/src/repository.js';
 import { createAuthRepository } from '../server/src/auth-repository.js';
 import { createDriveRepository } from '../server/src/drive-repository.js';
 import { ALL_SCHEMAS } from '../server/src/sqlite-schema.js';
-import { createDurableDb, createDurablePgClient, applySchemas } from '../server/src/do-sqlite.js';
+import { createDurableDb, createDurablePgClient, createDurablePkceStore, applySchemas } from '../server/src/do-sqlite.js';
 import { createDurableDataPorter } from '../server/src/data-porter.js';
 
 /** Expired sessions are swept on this interval (the Node server did it hourly). */
@@ -67,6 +67,7 @@ export class StoreHub extends DurableObject {
           pgClient: createDurablePgClient(this.ctx.storage.sql),
           checkDatabase: () => this.ctx.storage.sql.exec('SELECT 1').toArray(),
           dataPorter: createDurableDataPorter(this.ctx.storage.sql),
+          pkceStore: createDurablePkceStore(this.ctx.storage.sql),
           log: (message, detail) => console.log(message, detail === undefined ? '' : detail),
         });
         this.app = app;
