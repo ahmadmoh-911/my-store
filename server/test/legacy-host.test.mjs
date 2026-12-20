@@ -1,4 +1,4 @@
-/** js/legacy-host.js: the old GitHub Pages link forwards to the live server. */
+/** js/legacy-host.js: the old GitHub Pages and Render links forward to the live site. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -17,16 +17,21 @@ function run(href) {
 }
 
 test('LEGACY HOST: github.io forwards to the live server, keeping the screen', () => {
-  assert.equal(run('https://ahmadmoh-911.github.io/my-store/#/pos'), 'https://storehub-73p4.onrender.com/#/pos');
-  assert.equal(run('https://ahmadmoh-911.github.io/my-store'), 'https://storehub-73p4.onrender.com/');
+  assert.equal(run('https://ahmadmoh-911.github.io/my-store/#/pos'), 'https://my-store.ahmadmoh911.workers.dev/#/pos');
+  assert.equal(run('https://ahmadmoh-911.github.io/my-store'), 'https://my-store.ahmadmoh911.workers.dev/');
   assert.equal(
     run('https://ahmadmoh-911.github.io/my-store/index.html?x=1#/reports'),
-    'https://storehub-73p4.onrender.com/index.html?x=1#/reports',
+    'https://my-store.ahmadmoh911.workers.dev/index.html?x=1#/reports',
   );
 });
 
-test('LEGACY HOST: does nothing on the live server, localhost or the Android app', () => {
-  assert.equal(run('https://storehub-73p4.onrender.com/#/pos'), null);
+test('LEGACY HOST: the old Render link forwards too, keeping the screen', () => {
+  assert.equal(run('https://storehub-73p4.onrender.com/#/pos'), 'https://my-store.ahmadmoh911.workers.dev/#/pos');
+  assert.equal(run('https://storehub-73p4.onrender.com/index.html?x=1#/reports'), 'https://my-store.ahmadmoh911.workers.dev/index.html?x=1#/reports');
+});
+
+test('LEGACY HOST: does nothing on the live site, localhost or the Android app', () => {
+  assert.equal(run('https://my-store.ahmadmoh911.workers.dev/#/pos'), null);
   assert.equal(run('http://localhost:8787/'), null);
   assert.equal(run('https://localhost/'), null);
 });

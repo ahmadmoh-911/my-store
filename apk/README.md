@@ -1,7 +1,7 @@
 # تطبيق أندرويد (APK)
 
 هاد المجلد فيه كل اللي بيلزم لبناء تطبيق أندرويد لمتجري. التطبيق **Trusted Web Activity**:
-بيفتح الموقع `https://storehub-73p4.onrender.com` جوا كروم بدون شريط العنوان، فبيشتغل
+بيفتح الموقع `https://my-store.ahmadmoh911.workers.dev` جوا كروم بدون شريط العنوان، فبيشتغل
 تسجيل الدخول بجوجل والنسخ الاحتياطي على درايف والعمل بدون إنترنت متل الموقع بالزبط.
 
 > ليش مش WebView عادي؟ جوجل بترفض تسجيل الدخول جوا WebView (خطأ `disallowed_useragent`).
@@ -13,7 +13,7 @@
 ```powershell
 npm i -g @bubblewrap/cli
 cd apk
-bubblewrap init --manifest https://storehub-73p4.onrender.com/manifest.json
+bubblewrap init --manifest https://my-store.ahmadmoh911.workers.dev/manifest.json
 ```
 
 لما يسألك، خلّي القيم متل اللي بـ `twa-manifest.json` (اسم الحزمة `com.jamra.storehub`).
@@ -31,7 +31,7 @@ bubblewrap build
 2. أول مرة بس: شغّل `bubblewrap fingerprint generateAssetLinks` وانسخ الملف الناتج إلى
    `download/assetlinks.json`. السيرفر بيقدمه على `/.well-known/assetlinks.json`، وهو اللي
    بيخفي شريط العنوان من التطبيق.
-3. ارفع التغييرات على `main`. بعد ما يخلص النشر على Render بيصير التحميل متاح على
-   `https://storehub-73p4.onrender.com/download`.
+3. ارفع التغييرات على `main`. بعد ما يخلص النشر على Cloudflare بيصير التحميل متاح على
+   `https://my-store.ahmadmoh911.workers.dev/download`.
 
 لكل تحديث زيد `appVersionCode` بواحد بـ `twa-manifest.json`.
