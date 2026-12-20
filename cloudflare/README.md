@@ -15,7 +15,7 @@
 ## النشر (مرة وحدة)
 
 1. بلوحة Cloudflare: **Workers & Pages → Create → Import a repository** واختار `my-store`.
-   - **Root directory:** `cloudflare`
+   - **Root directory:** `/cloudflare`
    - **Build command:** `npm ci && npm run build`
    - **Deploy command:** `npx wrangler deploy`
 2. بعد أول نشر، من **Settings → Variables and Secrets** ضيف (كـ Secret):
@@ -23,9 +23,9 @@
    - `GOOGLE_CLIENT_ID` و `GOOGLE_CLIENT_SECRET`: نفس قيم Render.
    - `STOREHUB_ADMIN_SUB`: نفس قيمة Render.
 3. بـ Google Cloud Console → Credentials → نفس OAuth client، ضيف هدول تحت **Authorized redirect URIs**:
-   - `https://storehub.ahmadmoh911.workers.dev/api/auth/google/callback`
-   - `https://storehub.ahmadmoh911.workers.dev/api/admin/auth/callback`
-   - `https://storehub.ahmadmoh911.workers.dev/api/drive/connect/callback`
+   - `https://my-store.ahmadmoh911.workers.dev/api/auth/google/callback`
+   - `https://my-store.ahmadmoh911.workers.dev/api/admin/auth/callback`
+   - `https://my-store.ahmadmoh911.workers.dev/api/drive/connect/callback`
 
 بعدها أي دفعة على `main` بتنزل تلقائياً.
 

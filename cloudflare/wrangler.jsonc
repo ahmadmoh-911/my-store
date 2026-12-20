@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "storehub",
+  "name": "my-store",
   "main": "worker.js",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
@@ -27,8 +27,10 @@
   "vars": {
     "NODE_ENV": "production",
     "STOREHUB_TRUST_PROXY": "true",
-    "STOREHUB_PUBLIC_URL": "https://storehub.ahmadmoh911.workers.dev"
+    "STOREHUB_PUBLIC_URL": "https://my-store.ahmadmoh911.workers.dev"
   },
 
+  "workers_dev": true,
+  "preview_urls": false,
   "observability": { "enabled": true }
 }
