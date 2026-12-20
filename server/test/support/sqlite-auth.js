@@ -12,6 +12,7 @@
  */
 
 import { DatabaseSync } from 'node:sqlite';
+import { AUTH_SCHEMA } from '../../src/sqlite-schema.js';
 
 import { createAuthRepository } from '../../src/auth-repository.js';
 
@@ -24,32 +25,7 @@ import { createAuthRepository } from '../../src/auth-repository.js';
  * @returns {void}
  */
 export function applyAuthMigrations(db) {
-  db.exec(`
-    -- One row per Google account. The primary key is google_sub so the same
-    -- Google user always resolves to the same Store Hub account.
-    CREATE TABLE IF NOT EXISTS auth_accounts (
-      google_sub     TEXT PRIMARY KEY,
-      email          TEXT NOT NULL,
-      display_name   TEXT,
-      avatar_url     TEXT,
-      created_at     INTEGER NOT NULL,
-      last_login_at  INTEGER NOT NULL
-    );
-
-    -- One row per active session. The session token itself is never stored;
-    -- only its peppered HMAC (session_lookup) so a DB leak cannot be used to
-    -- hijack sessions.
-    CREATE TABLE IF NOT EXISTS auth_sessions (
-      session_lookup TEXT PRIMARY KEY,
-      google_sub     TEXT NOT NULL REFERENCES auth_accounts(google_sub),
-      created_at     INTEGER NOT NULL,
-      expires_at     INTEGER NOT NULL,
-      last_used_at   INTEGER,
-      user_agent     TEXT
-    );
-    CREATE INDEX IF NOT EXISTS idx_sessions_google_sub ON auth_sessions(google_sub);
-    CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON auth_sessions(expires_at);
-  `);
+  db.exec(AUTH_SCHEMA);
 }
 
 /**

@@ -159,7 +159,7 @@ export function createActivationRequestService({ pgClient, clock = () => Date.no
         params
       ),
       sql(
-        `SELECT COUNT(*) FROM activation_requests ${where}`,
+        `SELECT COUNT(*) AS count FROM activation_requests ${where}`,
         status ? [status] : []
       ),
     ]);

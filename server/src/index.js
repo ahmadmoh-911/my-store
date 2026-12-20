@@ -16,6 +16,7 @@ import { createAdminLicenseService } from './admin-service.js';
 import { describeAdminConfiguration } from './admin-authorization.js';
 import { createLicenseServer } from './http.js';
 import { createActivationRequestService } from './activation-requests.js';
+import { createDataPorter } from './data-porter.js';
 
 /**
  * Builds every service the backend exposes.
@@ -81,7 +82,7 @@ export async function buildApplication(options = {}) {
    }
 
    /** @param {string} message @param {unknown} [detail] */
-   const log = (message, detail) => {
+   const log = options.log ?? ((message, detail) => {
      if (detail === undefined) {
        process.stdout.write(`${new Date().toISOString()} ${message}\n`);
      } else {
@@ -89,9 +90,15 @@ export async function buildApplication(options = {}) {
          `${new Date().toISOString()} ${message} ${safeJson(detail)}\n`,
        );
      }
-   };
+   });
 
    const clock = () => Date.now();
+
+   // A caller that brings its own adapters may also bring a node-postgres-shaped
+   // client for the activation-request service (the Cloudflare Durable Object
+   // does; see do-sqlite.js). It is not the synchronous pg.js client, so the
+   // boot check below does not apply to it.
+   const requestsClient = options.adapters ? (options.pgClient ?? null) : pgClient;
 
    if (pgClient) {
      // PostgreSQL mode: verify the connection synchronously at boot. A missing,
@@ -175,7 +182,7 @@ export async function buildApplication(options = {}) {
    // PostgreSQL pool. Accepts submissions from any customer (no session
    // required) and lists/updates for admins (session + admin sub required).
    const activationRequestService = createActivationRequestService({
-     pgClient,
+     pgClient: requestsClient,
      clock,
      log,
    });
@@ -195,7 +202,11 @@ export async function buildApplication(options = {}) {
      licenseRepository,
      // Probed by GET /api/health. Null without PostgreSQL (tests), in which
      // case health reports db 'not-checked' rather than pretending.
-     checkDatabase: pgClient ? () => pgClient.query('SELECT 1') : null,
+     checkDatabase: options.checkDatabase ?? (pgClient ? () => pgClient.query('SELECT 1') : null),
+     // Export only, from PostgreSQL (the source of the move to Cloudflare).
+     dataPorter: options.dataPorter ?? (pgClient
+       ? createDataPorter({ selectAll: (table) => pgClient.query(`SELECT * FROM ${table}`) })
+       : null),
      log,
      close: () => {
        driveDb.repo.close();
@@ -217,10 +228,10 @@ function safeJson(value) {
 
 /** Starts the server when invoked directly. @returns {Promise<void>} */
 async function main() {
-   const { licenseService, authService, adminService, activationRequestService, driveService, authRepository, checkDatabase, config, log, close } =
+   const { licenseService, authService, adminService, activationRequestService, driveService, authRepository, checkDatabase, dataPorter, config, log, close } =
      await buildApplication();
 
-   const { listen } = createLicenseServer({ licenseService, authService, adminService, activationRequestService, driveService, checkDatabase, config, log });
+   const { listen } = createLicenseServer({ licenseService, authService, adminService, activationRequestService, driveService, checkDatabase, dataPorter, config, log });
    const address = await listen();
 
    log(`storehub licence backend listening on http://${address.host}:${address.port}`);

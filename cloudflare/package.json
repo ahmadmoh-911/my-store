@@ -1,0 +1,15 @@
+{
+  "name": "storehub-cloudflare",
+  "version": "1.0.0",
+  "description": "Store Hub on Cloudflare Workers + a SQLite Durable Object",
+  "scripts": {
+    "build": "node build-assets.mjs",
+    "dev": "node build-assets.mjs && wrangler dev",
+    "deploy": "node build-assets.mjs && wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.176.0"
+  },
+  "private": true,
+  "type": "module"
+}
