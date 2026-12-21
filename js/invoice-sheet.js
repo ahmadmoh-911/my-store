@@ -17,7 +17,7 @@
  * per line, and the money in one block at the bottom.
  */
 import { icon } from './icons.js';
-import { el, fromHTML, clear, money, moneyHTML, fmtDate, fmtTime } from './utils.js';
+import { ltr, el, fromHTML, clear, money, moneyHTML, fmtDate, fmtTime } from './utils.js';
 import { openSheet, confirmDialog, toast } from './components.js';
 import { updateSale, refundSale, getSettings, listProducts } from './db.js';
 import { saleTotals } from './money.js';
@@ -84,7 +84,7 @@ export function openInvoiceSheet(sale, opts = {}) {
   const body = el('div.inv');
   const foot = el('div.inv-foot');
 
-  const sheet = openSheet({ title: `فاتورة ${sale.receiptNo || ''}`, body, foot });
+  const sheet = openSheet({ title: `فاتورة ${ltr(sale.receiptNo || '')}`, body, foot });
 
   Promise.all([getSettings(), listProducts()]).then(([s, products]) => {
     currency = s.currency || 'ILS';
@@ -165,7 +165,7 @@ export function openInvoiceSheet(sale, opts = {}) {
           'div.inv-head__top',
           {},
           el('span.inv-head__label', { text: 'فاتورة بيع' }),
-          el('b.inv-head__no', { text: sale.receiptNo || '—' })
+          el('b.inv-head__no', { dir: 'ltr', text: sale.receiptNo || '—' })
         ),
         el(
           'div.inv-head__facts',

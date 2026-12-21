@@ -242,9 +242,10 @@ function renderInvStats(root) {
   host.appendChild(el('span.vit__wave'));
   [22, 66].forEach((r, i) => host.appendChild(el('span.vit__glow', { style: `right:${r}%;animation-delay:${-i * 4}s` })));
 
-  if (!shelves.length) {
-    host.appendChild(el('p.vit__empty', { text: 'الرفوف فاضية. أضف أول صنف.' }));
-  }
+  // No products: the list below already says so and offers to add one; an
+  // empty showcase on top of it would only say it twice.
+  host.hidden = !shelves.length;
+  if (!shelves.length) return;
   let delay = 0;
   shelves.forEach((sh, si) => {
     // Every product of the category gets a pile, as many as fit: piles
