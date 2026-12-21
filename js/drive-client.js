@@ -58,6 +58,16 @@ function escapeQueryValue(value) {
   return String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
+/**
+ * Drive's `size`. The v3 API sends it as a string ("1328" — it is an int64 in
+ * JSON), so a number-only check rejected every real upload as unverified.
+ */
+function driveSize(v) {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string' && /^\d+$/.test(v)) return Number(v);
+  return null;
+}
+
 /** UTF-8 byte length — what Drive reports as `size`. */
 function byteLength(text) {
   return new TextEncoder().encode(text).length;
@@ -203,7 +213,7 @@ export async function listBackupFiles(options) {
   return (data?.files || []).map((f) => ({
     id: f.id,
     name: f.name,
-    size: typeof f.size === 'number' ? f.size : null,
+    size: driveSize(f.size),
     modifiedTime: f.modifiedTime ?? null,
   }));
 }
@@ -228,7 +238,7 @@ export async function getFileMetadata(options) {
     id: data.id,
     name: data.name,
     mimeType: data.mimeType ?? null,
-    size: typeof data.size === 'number' ? data.size : null,
+    size: driveSize(data.size),
     modifiedTime: data.modifiedTime ?? null,
     trashed: data.trashed === true,
   };

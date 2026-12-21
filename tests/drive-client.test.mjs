@@ -226,7 +226,8 @@ class FakeDrive {
             id: f.id,
             name: f.name,
             mimeType: f.mimeType,
-            size: f.size,
+            // the real Drive v3 API sends int64 fields as strings
+            size: f.size === undefined || f.size === null ? f.size : String(f.size),
             modifiedTime: f.modifiedTime,
             trashed: f.trashed,
           }));
@@ -246,7 +247,7 @@ class FakeDrive {
           parents: metadata.parents,
           content,
         });
-        return respond(200, { id, name: metadata.name, size: this.files.get(id).size });
+        return respond(200, { id, name: metadata.name, size: String(this.files.get(id).size) });
       }
 
       case 'metadata': {
@@ -259,7 +260,7 @@ class FakeDrive {
           id: file.id,
           name: file.name,
           mimeType: file.mimeType,
-          size: file.sabotageSize === undefined ? file.size : file.sabotageSize,
+          size: file.sabotageSize === undefined ? String(file.size) : file.sabotageSize === null ? null : String(file.sabotageSize),
           modifiedTime: file.modifiedTime,
           trashed: file.trashed === true,
         });
