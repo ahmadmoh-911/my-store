@@ -64,14 +64,40 @@ function plugin(name) {
  *   If omitted, the current document is printed (legacy behaviour).
  * @param {string} [opts.jobName] — print job name.
  */
+/**
+ * Opens a standalone document in its own window and starts printing it.
+ *
+ * `onload` is not used: after document.write + close the load event has
+ * usually fired already, so the print dialog never opened. The document also
+ * carries its own "print / save PDF" button for browsers that block a print
+ * started without a tap. A blocked popup falls back to a download.
+ */
+function openPrintWindow(html) {
+  const w = window.open('', '_blank');
+  if (!w) {
+    const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+    const a = Object.assign(document.createElement('a'), { href: url, download: 'report.html' });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    return;
+  }
+  w.document.open();
+  w.document.write(html);
+  w.document.close();
+  w.focus();
+  const go = () => {
+    try { w.print(); } catch { /* the in-page button still works */ }
+  };
+  if (w.document.fonts && w.document.fonts.ready) w.document.fonts.ready.then(() => setTimeout(go, 250));
+  else setTimeout(go, 500);
+}
+
 export async function printPage({ html, jobName } = {}) {
   if (!isNative()) {
     if (html) {
-      // Browser: open a print-only window with the custom HTML
-      const w = window.open('', '_blank', 'width=800,height=600');
-      w.document.write(html);
-      w.document.close();
-      w.onload = () => w.print();
+      openPrintWindow(html);
       return;
     }
     window.print();
@@ -82,10 +108,7 @@ export async function printPage({ html, jobName } = {}) {
   if (!p) {
     console.warn('[native] NativePrint plugin missing — falling back to window.print()');
     if (html) {
-      const w = window.open('', '_blank', 'width=800,height=600');
-      w.document.write(html);
-      w.document.close();
-      w.onload = () => w.print();
+      openPrintWindow(html);
     } else {
       window.print();
     }

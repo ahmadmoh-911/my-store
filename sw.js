@@ -68,7 +68,7 @@
 // v36 — New test suites added (restock, no-size-products, pdf-export) with mutation proofs; all 2288 tests pass.
 // v41 — Ember theme stage 1: css/ember.css and the Alexandria display face
 //       join PRECACHE, so BUILD moves with it.
-const BUILD = 'v42';
+const BUILD = 'v43';
 const CACHE_PREFIX = 'saher-shell-';
 const CACHE = `${CACHE_PREFIX}${BUILD}`;
 
@@ -153,6 +153,8 @@ const PRECACHE = [
   './js/interim-activation.js',
   './js/data-transfer.js',
   './js/data-transfer-ui.js',
+  './js/report-pdf.js',
+  './js/install-prompt.js',
   './js/screens/interim-gate.js',
 
   './vendor/chart.umd.js',
@@ -184,6 +186,7 @@ const PRECACHE = [
   './icons/icon-48.png',
   './icons/icon-96.png',
   './icons/icon-192.png',
+  './icons/logo-mark.png',
   './icons/icon-512.png',
   './icons/icon-maskable-192.png',
   './icons/icon-maskable-512.png',

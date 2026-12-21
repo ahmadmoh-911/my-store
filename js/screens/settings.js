@@ -42,10 +42,7 @@ export function render() {
   const root = el('div.screen', { id: 'screen-settings' });
 
   root.appendChild(
-    pageHead({
-      title: 'الإعدادات',
-      sub: 'بيانات المتجر والتفضيلات والنسخ الاحتياطي',
-    })
+    pageHead({ title: 'الإعدادات' })
   );
 
   const host = el('div', { id: 'settings-host' });
@@ -115,9 +112,9 @@ async function boot(host) {
   // which one is which after the value clears.
   host.appendChild(
     group('store', 'بيانات المتجر', 'store', [
-      row('اسم المتجر', 'يظهر أعلى كل فاتورة مطبوعة', nameInput),
-      row('اسم صاحب المتجر', 'تظهر به في ترحيب الشاشة الرئيسية', ownerInput),
-      row('رقم التواصل', 'يظهر أسفل كل فاتورة', phoneInput)
+      row('اسم المتجر', null, nameInput),
+      row('اسم صاحب المتجر', null, ownerInput),
+      row('رقم التواصل', null, phoneInput)
     ])
   );
 
@@ -157,52 +154,39 @@ async function boot(host) {
 
   const footerInput = textInput(s.receiptFooter, (v) => (s.receiptFooter = v), 'عبارة أسفل الفاتورة');
 
-  const logoSwitch = toggle(s.receiptShowLogo !== false, (on) => (s.receiptShowLogo = on));
+  const goalInput = el('input.input.input--money', {
+    type: 'number',
+    min: '0',
+    step: '100',
+    placeholder: 'تلقائي',
+    value: Number(s.dailyGoal) > 0 ? String(s.dailyGoal) : '',
+    oninput: debounce((e) => {
+      s.dailyGoal = Math.max(0, Number(e.target.value) || 0);
+    }, 260),
+  });
 
-  const logoBox = el('div.logo-row');
-  function paintLogo() {
-    clear(logoBox);
-    if (s.logo) logoBox.appendChild(el('img.logo-preview', { src: s.logo, alt: '' }));
-    else logoBox.appendChild(el('div.logo-preview.logo-preview-ph', { html: icon('hanger') }));
+  const notifyBtn = el('button.btn.btn--soft.btn--sm', { type: 'button' });
+  const paintNotify = () => {
+    const perm = 'Notification' in window ? Notification.permission : 'unsupported';
+    notifyBtn.textContent = perm === 'granted' ? 'مفعّلة' : perm === 'denied' ? 'مرفوضة' : perm === 'unsupported' ? 'غير مدعومة' : 'تفعيل';
+    notifyBtn.disabled = perm !== 'default';
+  };
+  notifyBtn.addEventListener('click', async () => {
+    const { enableNotifications } = await import('../install-prompt.js');
+    await enableNotifications();
+    paintNotify();
+  });
+  paintNotify();
 
-    logoBox.appendChild(
-      el(
-        'div',
-        { style: 'display:grid;gap:8px;justify-items:start' },
-        el(
-          'div',
-          {},
-          el('button.btn.btn--sm.btn--soft', {
-            type: 'button',
-            onClick: async () => {
-              const f = await pickFile('image/*');
-              if (!f) return;
-              s.logo = await processImage(f, 320, 0.85);
-              paintLogo();
-              toast('تم تحديث الشعار', 'ok');
-            },
-          }, fromHTML(icon('upload')), el('span', { text: s.logo ? 'تغيير الشعار' : 'رفع الشعار' })),
-          s.logo
-            ? el('button.btn.btn--sm.btn--ghost', { type: 'button', text: 'إزالة', onClick: () => { s.logo = ''; paintLogo(); } })
-            : null
-        ),
-        el('span.tiny.muted', { text: 'PNG أو JPG · يظهر أعلى الفاتورة وأيقونة التطبيق' })
-      )
-    );
-  }
-  paintLogo();
 
   host.appendChild(
     group('settings', 'التفضيلات', 'sliders', [
-      row('الرصيد الافتتاحي للمتجر', 'المال الموجود في المتجر قبل أول استخدام للتطبيق', openingInput),
-      el('p.tiny.muted', {
-        style: 'padding:0 15px 12px;margin:-6px 0 0',
-        text: 'الرصيد العام للمتجر = الرصيد الافتتاحي + كل المبيعات − مشتريات تجديد الكمية. عدّله هنا فيظهر في التقارير فوراً.',
-      }),
-      row('حد التنبيه للنقص', 'يُعلَّم المنتج عند وصوله لهذا الرقم', thresholdInput),
-      row('رمز تعديل الكميات', 'مطلوب لتغيير مقاسات وألوان وكميات منتج قائم', pinInput),
-      row('شعار في الفاتورة', 'إظهار الشعار أعلى نسخة الطباعة', logoSwitch),
-      el('div.settings-body', {}, logoBox, el('div', { style: 'height:14px' }), footerInput)
+      row('هدف المبيعات اليومي', null, goalInput),
+      row('الرصيد الافتتاحي', null, openingInput),
+      row('حد التنبيه للنقص', null, thresholdInput),
+      row('رمز تعديل الكميات', null, pinInput),
+      row('عبارة أسفل الفاتورة', null, footerInput),
+      row('الإشعارات', null, notifyBtn)
     ])
   );
 
@@ -220,36 +204,24 @@ async function boot(host) {
   const sizeLabel = sizeEst > 1024 * 1024 ? `${(sizeEst / 1048576).toFixed(1)} م.ب` : `${Math.max(1, Math.round(sizeEst / 1024))} ك.ب`;
 
   host.appendChild(
-    group('database', 'البيانات والنسخ الاحتياطي', 'database', [
+    group('database', 'النسخ الاحتياطي', 'database', [
       el(
         'div.settings-body',
         {},
         el(
           'div',
-          { style: 'display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-bottom:9px;text-align:center' },
+          { style: 'display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-bottom:14px;text-align:center' },
           statBox(String(products.length), 'منتج'),
           statBox(String(sales.length), 'فاتورة بيع'),
-          statBox(String(suppliers.length), 'مورد')
+          statBox(sizeLabel, 'حجم البيانات')
         ),
-        el(
-          'div',
-          { style: 'display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-bottom:15px;text-align:center' },
-          statBox(String(supInvoices.length), 'فاتورة شراء'),
-          statBox(String(supPayments.length), 'دفعة'),
-          statBox(String(purchases.length), 'تجديد كمية')
-        ),
-        el('p.tiny.muted', { style: 'margin-bottom:13px', text: `حجم البيانات الحالي تقريباً: ${sizeLabel}. كل شيء محفوظ محلياً في هذا الجهاز فقط.` }),
         backupReminderText() ? el('p.field__hint', { style: 'color:var(--brass-deep);margin-bottom:10px', text: backupReminderText() }) : null,
         el(
           'div.export-row',
           {},
-          el('button.btn.btn--primary', { type: 'button', onClick: (e) => doExport(e.currentTarget) }, fromHTML(icon('download')), el('span', { text: 'تصدير نسخة احتياطية (ملف)' })),
-          el('button.btn.btn--soft', { type: 'button', onClick: (e) => doImport(e.currentTarget) }, fromHTML(icon('upload')), el('span', { text: 'استيراد نسخة احتياطية' }))
-        ),
-        el('p.tiny.muted', {
-          style: 'margin-top:11px',
-          text: 'الملف يشمل كل جداول التطبيق تلقائياً: المنتجات والمقاسات والألوان والكميات ودفعات المخزون وفواتير البيع والمرتجعات والموردين وفواتير الشراء والدفعات وعمليات تجديد الكمية والإعدادات والصور، مع أعداد كل جدول والمجاميع المالية وبصمة تحقق (SHA-256).',
-        })
+          el('button.btn.btn--primary', { type: 'button', onClick: (e) => doExport(e.currentTarget) }, fromHTML(icon('download')), el('span', { text: 'تصدير نسخة' })),
+          el('button.btn.btn--soft', { type: 'button', onClick: (e) => doImport(e.currentTarget) }, fromHTML(icon('upload')), el('span', { text: 'استيراد نسخة' }))
+        )
       )
     ])
   );
@@ -285,23 +257,12 @@ async function boot(host) {
   // a connection error. It is not rendered at all rather than rendered broken —
   // and no network call is made for it.
   if (!isInterim()) host.appendChild(
-    group('drive', `النسخ الاحتياطي في Google Drive`, 'database', [
+    group('drive', 'Google Drive', 'database', [
       el(
         'div.settings-body',
         {},
         driveStatusLine,
-        el('p.tiny.muted', {
-          style: 'margin-bottom:12px',
-          text:
-            `تُحفظ نسخة كاملة واحدة في مجلد "${BACKUP_FOLDER_NAME}" داخل حسابك في Google Drive، ` +
-            `ويتم استبدالها ${BACKUP_INTERVAL_DAYS === 1 ? 'مرة كل يوم' : `مرة كل ${BACKUP_INTERVAL_DAYS} أيام`} بعد نجاح النسخ السابق فقط. ` +
-            'هذا نسخ احتياطي وليس مزامنة: البيانات تبقى على هذا الجهاز، ولا يغادره شيء سوى ملف النسخة.',
-        }),
         driveActions,
-        el('p.tiny.muted', {
-          style: 'margin-top:11px',
-          text: 'صور المنتجات وشعار المتجر لا تُضمَّن في النسخة الاحتياطية عن قصد، ولا يمكن استعادتها منها.',
-        }),
       ),
     ]),
   );
@@ -406,10 +367,7 @@ async function boot(host) {
         ? new Date(lic.expiresAt).toLocaleDateString('ar', { dateStyle: 'medium' })
         : 'بلا انتهاء';
       licenceStatusLine.appendChild(
-        el('p.tiny.muted', { style: 'margin:0 0 4px', text: `معرّف الترخيص: ${lic.licenseId}` }),
-      );
-      licenceStatusLine.appendChild(
-        el('p.tiny.muted', { style: 'margin:0 0 4px', text: `تاريخ الانتهاء: ${expiry}` }),
+        el('p.tiny.muted', { style: 'margin:0 0 4px', text: `ينتهي: ${expiry}` }),
       );
     }
 
@@ -510,10 +468,7 @@ async function boot(host) {
         'div.about',
         {},
         el('b', { text: 'Store Hub' }),
-        el('div', { text: 'نظام إدارة متجر الملابس — مخزون، بيع، عملاء وتقارير.' }),
-        el('div', { style: 'margin-top:6px', html: `البيانات محفوظة محلياً (IndexedDB · إصدار ${DB_VERSION}) ولا تغادر جهازك.` }),
-        el('div', { style: 'margin-top:6px', text: `التخزين: ${DB_NAME}` }),
-        el('div', { style: 'margin-top:6px', text: `إصدار التطبيق: ${getAppVersion()}` })
+        el('div', { style: 'margin-top:4px', text: `الإصدار ${getAppVersion()}` })
       ),
       el(
         'div.about-credits',
@@ -553,6 +508,7 @@ async function boot(host) {
       ownerName: s.ownerName.trim(),
       phone: s.phone.trim(),
       openingBalance: Math.max(0, Number(s.openingBalance) || 0),
+      dailyGoal: Math.max(0, Number(s.dailyGoal) || 0),
       editPin: String(s.editPin || '0000').replace(/\D/g, '') || '0000',
       lowStockThreshold: Number(s.lowStockThreshold) || 0,
       receiptFooter: s.receiptFooter.trim(),
@@ -628,9 +584,7 @@ async function boot(host) {
     clear(driveActions);
 
     if (drive?.unknown) {
-      driveStatusLine.appendChild(
-        el('p.tiny.muted', { text: 'تعذّر قراءة حالة Google Drive — سيُعاد المحاولة عند فتح الإعدادات.' }),
-      );
+      driveStatusLine.appendChild(el('p.tiny.muted', { text: 'غير متاح الآن (بدون إنترنت)' }));
       return;
     }
 
@@ -649,21 +603,14 @@ async function boot(host) {
         'div',
         { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px' },
         el('b', { text: drive?.connected ? 'Google Drive متصل' : 'Google Drive غير متصل' }),
-        el('span.tiny.muted', { text: drive?.connected ? `المجلد: ${drive.folderName}` : 'اربط حسابك لتبدأ النسخ الاحتياطي التلقائي.' }),
+        drive?.connected ? null : el('span.tiny.muted', { text: 'نسخة تلقائية كل يوم بعد الربط' }),
       ),
     );
 
     if (drive?.connected) {
-      const nextLine =
-        lastSuccess === null
-          ? 'لم تُنجَز نسخة احتياطية بعد — ستُجرى عند أول تشغيل بعد الربط.'
-          : due === 0
-            ? 'نسخة احتياطية مستحقة الآن.'
-            : `النسخة الاحتياطية التالية بعد ${due} يوم.`;
       driveStatusLine.appendChild(
-        el('p.tiny.muted', { style: 'margin:0 0 4px', text: `آخر نسخة ناجحة: ${whenText(lastSuccess)}` }),
+        el('p.tiny.muted', { style: 'margin:0 0 4px', text: `آخر نسخة: ${lastSuccess === null ? 'لم تتم بعد' : whenText(lastSuccess)}` }),
       );
-      driveStatusLine.appendChild(el('p.tiny.muted', { style: 'margin:0 0 4px', text: nextLine }));
     }
 
     // A failure is the one thing worth making loud. A quiet launch in a shop
@@ -676,7 +623,7 @@ async function boot(host) {
           {},
           el('b', { text: 'فشلت آخر محاولة نسخ احتياطي' }),
           el('p.tiny', { style: 'margin:4px 0 0', text: String(driveRecord.lastError).slice(0, 200) }),
-          el('p.tiny.muted', { style: 'margin:4px 0 0', text: 'بياناتك المحلية لم تتأثر، والنسخة السابقة في Drive لم تُحذف. ستُعاد المحاولة تلقائياً.' }),
+
         ),
       );
     }

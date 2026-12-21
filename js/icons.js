@@ -113,6 +113,16 @@ const P = {
     '<path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/><path d="M5 3v4"/><path d="M19 17v4"/><path d="M3 5h4"/><path d="M17 19h4"/>',
   wifiOff:
     '<path d="M12 20h.01"/><path d="M8.5 16.43a5 5 0 0 1 7 0"/><path d="M5 12.86a10 10 0 0 1 5.17-2.69"/><path d="M19 12.86a10 10 0 0 0-2.01-1.52"/><path d="M2 8.82a15 15 0 0 1 4.18-2.64"/><path d="M22 8.82a15 15 0 0 0-11.29-3.76"/><path d="m2 2 20 20"/>',
+  wifi:
+    '<path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.86a10 10 0 0 1 14 0"/><path d="M8.5 16.43a5 5 0 0 1 7 0"/>',
+  bell:
+    '<path d="M10.27 21a2 2 0 0 0 3.46 0"/><path d="M3.26 15.33A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.67C19.41 13.96 18 12.5 18 8A6 6 0 0 0 6 8c0 4.5-1.41 5.96-2.74 7.33"/>',
+  smartphone:
+    '<rect width="14" height="20" x="5" y="2" rx="2.5"/><path d="M12 18h.01"/>',
+  squarePlus:
+    '<rect width="18" height="18" x="3" y="3" rx="3"/><path d="M8 12h8"/><path d="M12 8v8"/>',
+  shareUp:
+    '<path d="M12 2v13"/><path d="m16 6-4-4-4 4"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/>',
   inbox:
     '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/>',
@@ -155,13 +165,13 @@ export const ICON_NAMES = Object.keys(P);
  *
  * The brand mark is a real image, not an icon — so it is not drawn as inline
  * SVG and not tinted with `currentColor`. It points at a generated square crop
- * of logo.jpeg (see tools/gen-icons-from-logo.html): a crop and a resample of
- * the original pixels, never a redraw. The crop is square, so the CSS boxes
- * that hold it (.boot__mark, .brand__mark) fill it exactly without distortion.
+ * of the original artwork with its black background keyed out to transparency
+ * (icons/logo-mark.png), so it sits on the glass bar and the splash with no
+ * dark square behind it. The app icons (icon-*.png) keep their background.
  *
  * `logoSrc` is the one place the brand asset path is written down.
  */
-export const logoSrc = 'icons/icon-192.png';
+export const logoSrc = 'icons/logo-mark.png';
 
 export function logoImg(alt = '') {
   return `<img src="${logoSrc}" alt="${alt}" decoding="async">`;
