@@ -442,7 +442,8 @@ function buildShell() {
 function markActiveNav() {
   const current = window.location.hash || '#/licenses';
   for (const item of nav.querySelectorAll('.nav-item')) {
-    if (item.dataset.route === current) item.setAttribute('aria-current', 'page');
+    // a licence or request detail page keeps its list's tab lit
+    if (current === item.dataset.route || current.startsWith(`${item.dataset.route}/`)) item.setAttribute('aria-current', 'page');
     else item.removeAttribute('aria-current');
   }
 }
@@ -636,7 +637,7 @@ function renderCreate() {
     id: 'expiresInDays',
     required: '',
   });
-  const note = el('textarea', { rows: '3', id: 'note', placeholder: 'اختياري: طريقة الدفع، رقم الإيصال، اسم العميل' });
+  const note = el('textarea', { rows: '2', id: 'note', placeholder: 'مثلاً: محل النور، أبو أحمد، دفع نقداً' });
 
   const submit = el('button', { class: 'btn btn-primary', type: 'submit', text: 'إنشاء الترخيص' });
 
@@ -648,9 +649,9 @@ function renderCreate() {
         el('div', { class: 'field-hint', text: 'اترك الحقل فارغاً لترخيص دائم.' }),
       ]),
       el('div', { class: 'form-group' }, [
-        el('label', { for: 'note', text: 'ملاحظة داخلية' }),
+        el('label', { for: 'note', text: 'اسم المحل أو العميل' }),
         note,
-        el('div', { class: 'field-hint', text: 'لا تظهر هذه الملاحظة للعميل.' }),
+        el('div', { class: 'field-hint', text: 'بيظهر بقائمة التراخيص عشان تعرف لمين. ما بيشوفه العميل.' }),
       ]),
     ]),
     el('div', { class: 'btn-group' }, [submit]),
@@ -983,13 +984,13 @@ async function renderLicenseDetail(id) {
   }
 
   const { license, installs } = detail;
+  setPage(license.note || 'ترخيص بدون اسم', license.id.slice(0, 8));
 
   const fields = [
     ['الحالة', statusBadge(license.status)],
-    ['الحالة المخزّنة', el('span', { class: 'badge badge-' + license.storedStatus, text: license.storedStatus })],
     ['تاريخ الإنشاء', el('span', { text: formatDate(license.createdAt) })],
     ['تاريخ التفعيل', el('span', { text: formatDate(license.activatedAt) })],
-    ['تاريخ الانتهاء', el('span', { text: formatDate(license.expiresAt) })],
+    ['تاريخ الانتهاء', el('span', { text: license.expiresAt ? formatDate(license.expiresAt) : 'دائم' })],
     ['آخر تحقق', el('span', { text: formatDate(license.lastVerifiedAt) })],
     ['الحساب المرتبط', el('span', { class: 'mono', text: license.linkedAccountId || '—' })],
     ['المعرّف', el('span', { class: 'mono', text: license.id })],
@@ -1002,6 +1003,7 @@ async function renderLicenseDetail(id) {
     } else {
       actions.push(actionButton('إيقاف', 'btn-secondary', () => confirmStatusAction(license, 'suspend')));
     }
+    if (license.expiresAt) actions.unshift(actionButton('تمديد', 'btn-primary', () => openExtend(license)));
     actions.push(actionButton('إلغاء نهائي', 'btn-danger', () => confirmStatusAction(license, 'revoke')));
   }
 
@@ -1087,7 +1089,7 @@ async function renderLicenseDetail(id) {
 async function loadEvents(licenseId, host) {
   try {
     const { events } = await api(
-      `/api/admin/licenses/${encodeURIComponent(licenseId)}/events?limit=50`,
+      `/api/admin/licenses/${encodeURIComponent(licenseId)}/events?limit=20`,
     );
     if (events.length === 0) {
       host.append(div('field-hint', 'لا توجد أحداث مسجّلة.'));
@@ -1097,13 +1099,13 @@ async function loadEvents(licenseId, host) {
       el('div', { class: 'table-container' }, [
         el('table', {}, [
           el('thead', {}, [
-            el('tr', {}, [el('th', { text: 'الحدث' }), el('th', { text: 'الوقت' }), el('th', { text: 'السبب' })]),
+            el('tr', {}, [el('th', { text: 'الحدث' }), el('th', { text: 'الوقت' }), el('th', { text: 'التفاصيل' })]),
           ]),
           el('tbody', {}, events.map((entry) =>
             el('tr', {}, [
-              el('td', { text: entry.event }),
-              el('td', { text: formatDate(entry.at) }),
-              el('td', { text: entry.detail || '—' }),
+              el('td', { 'data-label': 'الحدث', class: 'cell-main', text: eventLabel(entry.event) }),
+              el('td', { 'data-label': 'الوقت', text: formatDate(entry.at) }),
+              el('td', { 'data-label': 'التفاصيل', text: eventDetail(entry) }),
             ]),
           )),
         ]),
@@ -1114,6 +1116,59 @@ async function loadEvents(licenseId, host) {
     // unreadable trail are very different facts.
     host.append(div('field-hint', `تعذّر تحميل سجل الأحداث: ${describe(err, 'خطأ غير معروف')}`));
   }
+}
+
+/** The trail in words an owner reads, not the server's event codes. */
+const EVENT_LABELS = {
+  created: 'إنشاء الترخيص',
+  activated: 'تفعيل على جهاز',
+  verified: 'تحقق تلقائي',
+  account_bound: 'ربط بحساب Google',
+  extended: 'تمديد',
+  status_suspended: 'إيقاف',
+  status_active: 'إعادة تفعيل',
+  status_revoked: 'إلغاء نهائي',
+  note_updated: 'تعديل الملاحظة',
+  note_cleared: 'مسح الملاحظة',
+};
+function eventLabel(code) {
+  return EVENT_LABELS[code] || code;
+}
+function eventDetail(entry) {
+  const d = entry.detail || '';
+  const m = /^\+(\d+)d$/.exec(d);
+  if (m) return `+${m[1]} يوم`;
+  return d || '—';
+}
+
+/** Renewal: adds days to the expiry (from today when it has already lapsed). */
+function openExtend(license) {
+  const days = el('input', { type: 'number', min: '1', max: '3650', step: '1', value: '365', inputmode: 'numeric' });
+  const quick = el('div', { class: 'btn-group', style: 'margin:10px 0 4px' }, [30, 90, 180, 365].map((n) =>
+    el('button', { class: 'btn btn-secondary', type: 'button', text: n === 365 ? 'سنة' : `${n} يوم`, onclick: () => { days.value = String(n); } }),
+  ));
+  const lapsed = license.expiresAt && license.expiresAt <= Date.now();
+  const go = el('button', { class: 'btn btn-primary', type: 'button', text: 'تمديد' });
+  go.addEventListener('click', async () => {
+    const n = Number(days.value);
+    if (!Number.isInteger(n) || n < 1 || n > 3650) { toast('اكتب عدد أيام من 1 إلى 3650', 'error'); return; }
+    go.disabled = true;
+    try {
+      const { license: updated } = await api(`/api/admin/licenses/${encodeURIComponent(license.id)}/extend`, { method: 'POST', body: { days: n } });
+      closeModal();
+      toast(`تم التمديد حتى ${formatDay(updated.expiresAt)}`, 'success');
+      renderLicenseDetail(license.id);
+    } catch (err) {
+      toast(describe(err, 'تعذّر التمديد'), 'error');
+      go.disabled = false;
+    }
+  });
+  openModal('تمديد الترخيص', [
+    div('field-hint', lapsed ? 'الترخيص منتهي: المدة بتنحسب من اليوم.' : `ينتهي حالياً ${formatDay(license.expiresAt)}. المدة بتنضاف على هذا التاريخ.`),
+    el('label', { text: 'عدد الأيام', style: 'margin-top:12px' }),
+    days,
+    quick,
+  ], [go, el('button', { class: 'btn btn-secondary', type: 'button', text: 'إلغاء', onclick: closeModal })]);
 }
 
 /** @param {string} label @param {string} className @param {Function} onClick @returns {HTMLElement} */

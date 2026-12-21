@@ -304,3 +304,14 @@
   font-weight: 700;
   color: var(--ink-3);
 }
+/* Phones: the five figures go under the product's name, sharing the full
+   width, instead of pushing the sheet wider than the screen. */
+@media (max-width: 520px) {
+  .inv-item { flex-wrap: wrap; }
+  .inv-item__grid { flex: 1 1 100%; flex-shrink: 1; min-width: 0; }
+  .inv-item__grid .inv-cell { flex: 1 1 0; min-width: 0; }
+  .inv-cell__v { font-size: 12px; }
+}
+/* the three actions share the row on a phone instead of running off it */
+.inv-foot { display: flex; gap: 8px; }
+.inv-foot > .btn { flex: 1 1 0; min-width: 0; padding-inline: 8px; white-space: nowrap; }

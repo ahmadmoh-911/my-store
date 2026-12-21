@@ -178,6 +178,10 @@ export function createLicenseRepository(db, { clock }) {
     `UPDATE licenses SET note = $note WHERE id = $id`
   );
 
+  const setExpiryStmt = db.prepare(
+    `UPDATE licenses SET expires_at = $expiresAt WHERE id = $id`
+  );
+
   /** @returns {void} */
   function begin() {
     db.exec('BEGIN IMMEDIATE');
@@ -389,6 +393,18 @@ export function createLicenseRepository(db, { clock }) {
   }
 
   /**
+   * Moves the expiry date (renewal). A licence that had lapsed is active again
+   * as soon as the date is in the future: "expired" is derived, never stored.
+   *
+   * @param {string} id
+   * @param {number} expiresAt epoch ms
+   * @returns {void}
+   */
+  function setExpiry(id, expiresAt) {
+    setExpiryStmt.run({ id, expiresAt });
+  }
+
+  /**
    * Lists licences for the operator view, newest first.
    *
    * Three deliberate properties. It reads the *public* column list, so the code
@@ -453,6 +469,7 @@ export function createLicenseRepository(db, { clock }) {
     bindAccount,
     setStatus,
     setNote,
+    setExpiry,
     insertToken,
     findToken,
     touchToken,

@@ -196,7 +196,7 @@ tr.row-link:hover td { background: rgba(255, 255, 255, 0.07); }
 
 /* ---- details ---------------------------------------------------------- */
 
-.detail-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.detail-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .detail-item { padding: 12px 14px; border-radius: 14px; background: rgba(255, 255, 255, 0.035); border: 1px solid var(--line); min-width: 0; }
 .detail-item dt { font-size: 12px; color: var(--fg-dim); margin-bottom: 2px; }
 .detail-item dd { font-weight: 600; overflow-wrap: anywhere; }

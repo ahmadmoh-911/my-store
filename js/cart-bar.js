@@ -29,7 +29,7 @@
  * State comes from cart-store.js, which is the single source of truth; the POS
  * screen writes to the same store when a product is tapped.
  */
-import { el, fromHTML, clear, moneyHTML, debounce, nudge } from './utils.js';
+import { curSymbol, el, fromHTML, clear, moneyHTML, debounce, nudge } from './utils.js';
 import { icon } from './icons.js';
 import { confirmDialog } from './components.js';
 import { getSettings } from './db.js';
@@ -189,8 +189,8 @@ function discountRow() {
       }, 220),
     }),
     el('span', {
-      text: currency,
-      style: 'font-size:11px;color:var(--ink-3);font-weight:700;padding-inline-end:4px',
+      text: curSymbol(currency),
+      style: 'font-size:12px;color:var(--ink-3);font-weight:700;padding-inline-end:4px',
     })
   );
 }
@@ -233,8 +233,8 @@ function increaseRow() {
       }, 220),
     }),
     el('span', {
-      text: currency,
-      style: 'font-size:11px;color:var(--ink-3);font-weight:700;padding-inline-end:4px',
+      text: curSymbol(currency),
+      style: 'font-size:12px;color:var(--ink-3);font-weight:700;padding-inline-end:4px',
     })
   );
 }
@@ -250,13 +250,14 @@ function increaseToggle() {
       title: 'إضافة مبلغ للبيع',
       style: [
         'display:inline-flex;align-items:center;justify-content:center',
-        'flex:none;width:30px;height:30px;padding:0',
+        'flex:none;height:30px;padding:0 12px;gap:5px;font-size:12px;font-weight:700',
         'border:1.5px dashed var(--brass-line);border-radius:999px',
         'background:var(--card);color:var(--brass-deep);cursor:pointer',
       ].join(';'),
       onClick: () => { increaseOpen = !increaseOpen; paintBar(); },
     },
-    fromHTML(icon('plus'))
+    fromHTML(icon('plus')),
+    el('span', { text: 'مبلغ إضافي' })
   );
   const svg = btn.querySelector('svg');
   if (svg) { svg.style.width = '16px'; svg.style.height = '16px'; }
