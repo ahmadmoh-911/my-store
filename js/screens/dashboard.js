@@ -302,14 +302,14 @@ function renderHero(root, sales, settings, refresh) {
     onClick: () => openDayInvoices(daySales, day, cur, refresh),
   });
   figure.appendChild(rollNumber(rev));
-  figure.appendChild(el('small', { text: cur === 'ILS' ? 'شيكل' : cur }));
+  figure.appendChild(el('small', { text: cur === 'ILS' ? '₪' : cur }));
   if (change !== null) {
     figure.appendChild(
       el(
         `span.delta.delta--${change >= 0 ? 'up' : 'down'}`,
         { title: 'عن اليوم السابق' },
         fromHTML(icon(change >= 0 ? 'trendingUp' : 'trendingDown', 14)),
-        el('span', { text: `${change >= 0 ? '+' : ''}${change.toFixed(0)}%` })
+        el('span', { dir: 'ltr', text: `${change >= 0 ? '+' : ''}${change.toFixed(0)}%` })
       )
     );
   }
@@ -533,7 +533,6 @@ function renderDayInvoices(root, sales, settings) {
       'div.card-head',
       {},
       el('h3', { text: today ? 'فواتير اليوم' : `فواتير ${fmtDate(viewDate)}` }),
-      stepper,
       daySales.length ? el('span.tiny.muted', { text: `${daySales.length} فاتورة` }) : null
     )
   );

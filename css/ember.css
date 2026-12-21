@@ -628,3 +628,53 @@ html.fx-lite .vit__cone, html.fx-lite .neon { animation: none; }
 .getapp__steps li svg { color: #ff8a98; flex: none; }
 .getapp__n { width: 26px; height: 26px; flex: none; border-radius: 50%; display: grid; place-items: center; font-family: var(--font-display); font-weight: 800; font-size: 13px; background: var(--primary); color: #fff; }
 .getapp__note { margin: 0; font-size: 12.5px; color: #b8b8c0; }
+
+/* --------------------------------------------------------------------------
+   Calmer glow: the red behind the glass is a hint, not a wash
+   -------------------------------------------------------------------------- */
+body { background: #060405; }
+.ember__blob--1 { background: radial-gradient(closest-side, rgba(255, 31, 61, 0.16), transparent); }
+.ember__blob--2 { background: radial-gradient(closest-side, rgba(110, 0, 20, 0.38), transparent); }
+.ember__blob--3 { background: radial-gradient(closest-side, rgba(255, 107, 125, 0.06), transparent); }
+.tape-card { background: radial-gradient(120% 120% at 100% 0%, rgba(255, 31, 61, 0.1), transparent 55%), var(--glass); }
+.hero { background: radial-gradient(120% 140% at 100% 0%, rgba(255, 31, 61, 0.16), transparent 60%), var(--glass); }
+
+/* --------------------------------------------------------------------------
+   Design pass fixes
+   -------------------------------------------------------------------------- */
+/* product card actions: restock across the card, view + edit under it */
+.pcard__acts .pill-btn--restock { grid-column: 1 / -1; color: #fff; background: var(--primary-tint); border-color: rgba(255, 31, 61, 0.3); }
+.pcard__acts .pill-btn--view, .pcard__acts .pill-btn--edit { color: #d9d9df; }
+/* money: the shekel sign sits close to the figure */
+.cur { margin-inline-start: 2px; }
+/* the day's invoices: title and count on one line inside the card */
+#dash-invoices .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: nowrap; }
+#dash-invoices .card-head h3 { margin: 0; white-space: nowrap; }
+.tape-card__figure small { font-size: 22px; font-weight: 800; color: #c9c9d0; }
+#dash-invoices { padding: clamp(15px, 3vw, 20px); }
+
+/* sidebar (tablet / desktop): the transparent logo, large, no plate */
+.sidebar__brand { justify-content: center; padding-block: 6px 10px; }
+.sidebar__brand .brand__mark { width: 128px; height: auto; aspect-ratio: 424 / 425; border-radius: 0; background: none; overflow: visible; }
+.sidebar__brand .brand__mark img { object-fit: contain; }
+
+/* desktop dashboard: tape on the right spanning two rows, the rest beside it */
+@media (min-width: 760px) {
+  .dash {
+    grid-template-columns: 1.15fr 1fr;
+    grid-template-areas:
+      'nag nag'
+      'hero pair'
+      'hero mini'
+      'stock quick'
+      'rest rest';
+  }
+  .dash > #dash-backup-nag { grid-area: nag; }
+  .dash > #dash-hero { grid-area: hero; }
+  .dash > #dash-pair { grid-area: pair; }
+  .dash > #dash-mini { grid-area: mini; align-self: end; }
+  .dash > #dash-stock { grid-area: stock; }
+  .dash > #dash-quick { grid-area: quick; }
+  .dash > div:last-child { grid-area: rest; }
+  .dash-pair > .card { height: 100%; }
+}

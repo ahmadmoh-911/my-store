@@ -22,7 +22,7 @@
  */
 import { icon } from '../icons.js';
 import {
-  el, fromHTML, clear, escapeHTML, numInt, moneyHTML,
+  el, curSymbol, fromHTML, clear, escapeHTML, numInt, moneyHTML,
   flyTo, debounce,
 } from '../utils.js';
 import {
@@ -279,7 +279,7 @@ async function paintProducts(screenRoot) {
           el(
             'div.pos-item__foot',
             {},
-            el('span.pos-item__price', { html: `${numInt(p.price)}<small style="font-size:10px;color:var(--ink-3)"> ${escapeHTML(cache.settings.currency)}</small>` })
+            el('span.pos-item__price', { html: `${numInt(p.price)}<small style="font-size:10px;color:var(--ink-3)"> ${escapeHTML(curSymbol(cache.settings.currency))}</small>` })
           ),
           stock === 0
             ? el('div.pos-item__add.is-off', {}, fromHTML(icon('x')), el('span', { text: 'نفدت الكمية' }))
