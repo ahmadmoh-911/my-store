@@ -49,17 +49,15 @@ function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
 
   let reloading = false;
+  let userAsked = false;
 
   /**
-   * Reload once, and only once, after a new worker takes control.
-   *
-   * Without this the tab keeps running the document it loaded while the worker
-   * underneath it has already swapped caches — the exact "half old, half new"
-   * state that leaves a phone on an old version with no visible cause.
+   * Reload once after a new worker takes control. When the owner tapped
+   * "حدّث الآن" it always reloads; otherwise only once per session, so a
+   * worker that claims on its own can never become a reload loop.
    */
   const reloadIntoNewWorker = () => {
     if (reloading) return;
-    reloading = true;
     let alreadyReloaded = false;
     try {
       alreadyReloaded = sessionStorage.getItem(SW_RELOAD_FLAG) === '1';
@@ -67,11 +65,36 @@ function registerServiceWorker() {
     } catch {
       /* private mode: the flag is a safety net, not a requirement */
     }
-    if (alreadyReloaded) return;
-    // Reloading on the first claim of a very first visit would throw away the
-    // page the owner is looking at for nothing.
-    if (!navigator.serviceWorker.controller) return;
+    if (alreadyReloaded && !userAsked) return;
+    reloading = true;
     location.reload();
+  };
+
+  /** "في تحديث جديد" with a button; shown once per waiting worker. */
+  let shownFor = null;
+  const offerUpdate = (worker) => {
+    if (!worker || shownFor === worker) return;
+    shownFor = worker;
+    document.getElementById('update-bar')?.remove();
+    const bar = el(
+      'div.update-bar',
+      { id: 'update-bar', role: 'status' },
+      fromHTML(icon('refresh', 18)),
+      el('span', { text: 'في تحديث جديد للبرنامج' }),
+      el('button', {
+        type: 'button',
+        text: 'حدّث الآن',
+        onClick: () => {
+          userAsked = true;
+          bar.querySelector('button').disabled = true;
+          worker.postMessage('SKIP_WAITING');
+          // a worker that cannot take over still gets the new files on reload
+          setTimeout(() => location.reload(), 4000);
+        },
+      }),
+      el('button.update-bar__x', { type: 'button', 'aria-label': 'لاحقاً', html: icon('x', 16), onClick: () => bar.remove() })
+    );
+    document.body.appendChild(bar);
   };
 
   navigator.serviceWorker.addEventListener('controllerchange', reloadIntoNewWorker);
@@ -94,28 +117,21 @@ function registerServiceWorker() {
       let lastCheck = 0;
       const checkForUpdate = () => {
         const now = Date.now();
-        if (now - lastCheck < 60 * 60 * 1000) return;
+        if (now - lastCheck < 10 * 60 * 1000) return;
         lastCheck = now;
         reg.update().catch(() => null);
       };
 
-      // A worker that finished installing while this page was already open.
+      // A worker that finished installing while this page was open, or one
+      // that installed while the app was closed: offer it, never force it.
       reg.addEventListener('updatefound', () => {
         const sw = reg.installing;
         if (!sw) return;
         sw.addEventListener('statechange', () => {
-          if (sw.state === 'installed' && navigator.serviceWorker.controller) {
-            // Take it now rather than on the next cold start: the shop should
-            // not need to reopen the app to get the build it already downloaded.
-            sw.postMessage('SKIP_WAITING');
-          }
+          if (sw.state === 'installed' && navigator.serviceWorker.controller) offerUpdate(sw);
         });
       });
-
-      // A worker that installed while the app was closed: adopt it immediately.
-      if (reg.waiting && navigator.serviceWorker.controller) {
-        reg.waiting.postMessage('SKIP_WAITING');
-      }
+      if (reg.waiting && navigator.serviceWorker.controller) offerUpdate(reg.waiting);
 
       checkForUpdate();
       setTimeout(checkForUpdate, SW_UPDATE_AFTER_MS);
