@@ -319,8 +319,9 @@ export function addLine(line) {
   );
   const existing = cart.find((l) => l.key === line.key);
   if (existing) {
-    if (existing.qty >= available) return 'full';
-    existing.qty = Math.min(existing.qty + 1, available);
+    // `available` already leaves out what this very line holds.
+    if (available <= 0) return 'full';
+    existing.qty += 1;
     emit('added');
     return 'bumped';
   }

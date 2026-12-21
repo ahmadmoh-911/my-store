@@ -31,9 +31,8 @@ import {
   fetchPreparedBackup,
 } from '../backup-scheduler.js';
 import { getDriveStatus, getDriveAccessToken, disconnectDrive, connectDriveInPopup } from '../drive-auth-client.js';
-import { getEntitlement, getEntitlementMessage, verifyAndUpdate, ENTITLEMENT_STATE } from '../entitlement.js';
-import { activateLicense, bindLicense } from '../license-client.js';
-import { getCurrentAccount } from '../auth-client.js';
+import { getEntitlement, getEntitlementMessage, verifyAndUpdate, recentlyVerified, ENTITLEMENT_STATE } from '../entitlement.js';
+import { licenceErrorMessage } from './activate.js';
 import { isInterim } from '../build-config.js';
 import { activationStatus, ACTIVATION_TTL_DAYS } from '../interim-activation.js';
 import { runFileExport, runFileImport, backupReminderText } from '../data-transfer-ui.js';
@@ -181,10 +180,10 @@ async function boot(host) {
 
   host.appendChild(
     group('settings', 'التفضيلات', 'sliders', [
-      row('هدف المبيعات اليومي', null, goalInput),
-      row('الرصيد الافتتاحي', null, openingInput),
-      row('حد التنبيه للنقص', null, thresholdInput),
-      row('رمز تعديل الكميات', null, pinInput),
+      row('هدف المبيعات اليومي', 'اتركه فاضي والبرنامج بيحسبه من مبيعاتك', goalInput),
+      row('الرصيد الافتتاحي', 'المصاري اللي كانت بالمحل لما بلّشت تستعمل البرنامج', openingInput),
+      row('نبّهني لما يضل', 'عدد القطع اللي عنده الصنف بيصير «قرب يخلص»', thresholdInput),
+      row('رمز تعديل الكميات', 'بينطلب قبل تغيير مقاسات أو كميات منتج محفوظ. الأصلي 0000', pinInput),
       row('عبارة أسفل الفاتورة', null, footerInput),
       row('الإشعارات', null, notifyBtn)
     ])
@@ -312,8 +311,9 @@ async function boot(host) {
   );
 
   /** Arabic label for an entitlement state, for the bold status word. */
-  function licenceStateLabel(state) {
-    switch (state) {
+  function licenceStateLabel(ent) {
+    if (recentlyVerified(ent)) return 'الترخيص نشط';
+    switch (ent.state) {
       case ENTITLEMENT_STATE.ACTIVE: return 'الترخيص نشط';
       case ENTITLEMENT_STATE.ACTIVE_NEEDS_VERIFICATION: return 'نشط — يحتاج تحقق';
       case ENTITLEMENT_STATE.OFFLINE_GRACE: return 'نشط (بدون اتصال)';
@@ -356,7 +356,7 @@ async function boot(host) {
       el(
         'div',
         { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px' },
-        el('b', { text: licenceStateLabel(entitlement.state) }),
+        el('b', { text: licenceStateLabel(entitlement) }),
         el('span.tiny.muted', { text: await getEntitlementMessage() }),
       ),
     );
@@ -371,14 +371,18 @@ async function boot(host) {
       );
     }
 
-    if (entitlement.canSell) {
+    // A stopped licence gets "check again" too: once the admin lifts the stop,
+    // that one tap brings the shop back without a code.
+    const stopped = [ENTITLEMENT_STATE.SUSPENDED, ENTITLEMENT_STATE.EXPIRED, ENTITLEMENT_STATE.OFFLINE_GRACE_EXPIRED, ENTITLEMENT_STATE.CLOCK_SUSPECT].includes(entitlement.state);
+    if (entitlement.canSell || stopped) {
       licenceActions.appendChild(
         el('button.btn.btn--soft', { type: 'button', onClick: (e) => doVerifyLicence(e.currentTarget) },
           el('span', { text: 'تحقق الآن' })),
       );
-    } else {
+    }
+    if (!entitlement.canSell) {
       licenceActions.appendChild(
-        el('button.btn.btn--primary', { type: 'button', onClick: (e) => doActivateLicence(e.currentTarget) },
+        el('button.btn.btn--primary', { type: 'button', onClick: () => navigate('activate') },
           fromHTML(icon('checkCircle')), el('span', { text: 'تفعيل الترخيص' })),
       );
     }
@@ -388,7 +392,7 @@ async function boot(host) {
   async function withLicenceBusy(btn, label, fn) {
     if (btn) {
       btn.disabled = true;
-      btn.innerHTML = `${fromHTML(icon('spinner'))}<span>${label}</span>`;
+      btn.replaceChildren(el('i.spinner'), el('span', { text: label }));
     }
     try {
       await fn();
@@ -402,55 +406,11 @@ async function boot(host) {
     }
   }
 
-  async function doActivateLicence(btn) {
-    const entered = prompt('أدخل كود الترخيص');
-    if (!entered) return;
-    await withLicenceBusy(btn, 'جارٍ التفعيل…', async () => {
-      const res = await activateLicense(entered.trim());
-      if (!res.ok) {
-        toast(res.error?.message || 'تعذّر تفعيل الترخيص', 'err');
-        return;
-      }
-
-      // A licence only turns the badge green once it is tied to a signed-in
-      // Google account: `getEntitlement` reports UNAUTHENTICATED with
-      // `canSell: false` while there is no account, no matter how valid the
-      // code is. So activation is not "done" until the code is bound to the
-      // account. The screen used to toast "تم تفعيل الترخيص" here and stop,
-      // which is how a store could see a success message next to a badge that
-      // still read "غير مسجَّل" and a checkout that still refused to sell.
-      let account = null;
-      try {
-        account = await getCurrentAccount();
-      } catch { /* treat a failed lookup as "not signed in" */ }
-
-      if (!account?.googleSub) {
-        // Activation itself succeeded; the licence is cached. Send the owner to
-        // the screen that owns Google sign-in so the badge can actually flip.
-        toast('تم تفعيل الكود — سجّل الدخول بـ Google لإتمام التفعيل', 'warn');
-        navigate('activate');
-        return;
-      }
-
-      // Binding ties the licence to the account so the entitlement engine will
-      // report ACTIVE / canSell. It is still best-effort: activation already
-      // succeeded, and a later launch retries.
-      let bound = false;
-      try {
-        const bind = await bindLicense(account.googleSub);
-        bound = Boolean(bind?.ok);
-      } catch { /* keep the successful activation */ }
-
-      if (bound) toast('تم تفعيل الترخيص', 'ok');
-      else toast('تم تفعيل الكود، لكن تعذّر ربطه بالحساب — أعد المحاولة', 'err');
-    });
-  }
-
   async function doVerifyLicence(btn) {
     await withLicenceBusy(btn, 'جارٍ التحقق…', async () => {
       const { verificationResult } = await verifyAndUpdate();
       if (verificationResult?.ok) toast('الترخيص سليم', 'ok');
-      else toast(verificationResult?.error?.message || 'تعذّر التحقق من الترخيص', 'err');
+      else toast(licenceErrorMessage(verificationResult?.error), 'err', 5000);
     });
   }
 
@@ -685,7 +645,7 @@ async function boot(host) {
   async function busy(btn, label, fn) {
     if (btn) {
       btn.disabled = true;
-      btn.innerHTML = `${fromHTML(icon('spinner'))}<span>${label}</span>`;
+      btn.replaceChildren(el('i.spinner'), el('span', { text: label }));
     }
     try {
       await fn();
@@ -757,7 +717,7 @@ async function boot(host) {
   async function doDriveRestore(btn) {
     if (btn) {
       btn.disabled = true;
-      btn.innerHTML = `${fromHTML(icon('spinner'))}<span>جارٍ التحقق…</span>`;
+      btn.replaceChildren(el('i.spinner'), el('span', { text: 'جارٍ التحقق…' }));
     }
     try {
       const { accessToken } = await getDriveAccessToken();

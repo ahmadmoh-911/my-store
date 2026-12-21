@@ -188,6 +188,15 @@ export function createLicenseService({ repository, config, clock, log = () => {}
       });
     }
     const row = repository.findToken(hashSessionToken(token, config.pepper));
+    if (row && row.revokedAt !== null) {
+      // Revoking a licence cancels its tokens. Say that it was revoked: "your
+      // session is unknown" would leave the app unable to tell a cancelled
+      // licence from a lost token, and it kept selling because of it.
+      const revoked = repository.findById(row.licenseId);
+      if (revoked && effectiveStatus(revoked, now) === STATUS_REVOKED) {
+        throw new LicenseError(ERROR_CODES.LICENSE_REVOKED, { detail: `licence ${revoked.id} is revoked` });
+      }
+    }
     if (!row || row.revokedAt !== null) {
       throw new LicenseError(ERROR_CODES.INVALID_SESSION, {
         detail: 'unknown or revoked token',

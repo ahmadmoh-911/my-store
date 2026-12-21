@@ -33,7 +33,7 @@ import { needsLotPicker, openLotPicker } from './lot-picker.js';
 import {
   cart, discount, getPaymentMethod, setPaymentMethod,
   subtotal, discountAmount, grandTotal, totalItems,
-  clearCart, setLastSale, priceIncrease,
+  clearCart, setLastSale, priceIncrease, PAYMENT_METHODS,
 } from './cart-store.js';
 import { getEntitlement, getEntitlementMessage, ENTITLEMENT_STATE } from './entitlement.js';
 import { isInterim } from './build-config.js';
@@ -202,13 +202,8 @@ export async function confirmAndCompleteSale() {
     // لا نافذة مستقلة هنا. القيمة المحفوظة من اللوحة هي المستخدمة، ونفس
     // الحساب والتقريب في money.js دون تغيير.
     const yes = await confirmDialog({
-      title: 'تأكيد إتمام البيع',
-      message:
-        `${totalItems()} قطعة · ${(planned || cart).length} سطر\n` +
-        `المجموع الفرعي: ${num(quoted.subtotal)} ${cur}\n` +
-        (quoted.discount > 0 ? `الخصم: −${num(quoted.discount)} ${cur}\n` : '') +
-        (priceIncrease.value > 0 ? `إضافة: +${num(priceIncrease.value)} ${cur}\n` : '') +
-        `الإجمالي المستحق: ${num(quoted.total)} ${cur}\n`,
+      title: 'تأكيد البيع',
+      message: confirmBody(quoted, cur),
       confirmLabel: 'تأكيد البيع',
       cancelLabel: 'رجوع',
     });
@@ -265,6 +260,35 @@ export async function confirmAndCompleteSale() {
   } finally {
     setBusy(false);
   }
+}
+
+/** What the owner checks before the sale is written: money, then how it is paid. */
+function confirmBody(quoted, cur) {
+  const row = (label, html, cls = '') => el(`div.sale-ask__row${cls}`, {}, el('span', { text: label }), el('b', { html }));
+  const pays = el('div.seg.sale-ask__pay', { role: 'group', 'aria-label': 'طريقة الدفع' });
+  const paintPays = () => {
+    clear(pays);
+    for (const p of PAYMENT_METHODS) {
+      const on = p.id === getPaymentMethod();
+      pays.appendChild(el(`button${on ? '.is-active' : ''}`, {
+        type: 'button',
+        text: p.label,
+        'aria-pressed': on ? 'true' : 'false',
+        onClick: () => { setPaymentMethod(p.id); paintPays(); },
+      }));
+    }
+  };
+  paintPays();
+  const extra = Number(priceIncrease.value) || 0;
+  return el('div.sale-ask', {},
+    row('عدد القطع', String(totalItems())),
+    quoted.discount > 0 || extra > 0 ? row('المجموع', moneyHTML(quoted.subtotal, cur)) : null,
+    quoted.discount > 0 ? row('الخصم', `−${moneyHTML(quoted.discount, cur)}`) : null,
+    extra > 0 ? row('إضافة', `+${moneyHTML(extra, cur)}`) : null,
+    row('المطلوب من الزبون', moneyHTML(quoted.total, cur), '.sale-ask__row--total'),
+    quoted.total > 0 ? null : el('p.inv-warn', { text: 'الإجمالي صفر. تأكد من الأسعار والخصم قبل ما تكمّل.' }),
+    el('span.sale-ask__label', { text: 'كيف دفع الزبون؟' }),
+    pays);
 }
 
 /** Receipt numbers are sequential within the current day. */

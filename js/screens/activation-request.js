@@ -14,19 +14,20 @@
  *
  * No sales, inventory or backup data is ever sent with the request.
  */
-import { el, fromHTML, clear } from '../utils.js';
+import { el, clear } from '../utils.js';
 import { pageHead, toast } from '../components.js';
 import { navigate } from '../router.js';
 import { buildApiUrl } from '../api-config.js';
 import { getLocalAuthSession } from '../auth-client.js';
 import { getAppVersion } from '../version.js';
 import { isInterim } from '../build-config.js';
+import { isNative } from '../native.js';
 
 const REQUEST_TYPES = [
-  { value: 'activation', label: 'تفعيل جديد', hint: 'لديّ رمز ترخيص وأريد تفعيله' },
-  { value: 'device_transfer', label: 'نقل جهاز', hint: 'انتقلت إلى هاتف جديد وأريد نقل الترخيص' },
-  { value: 'license_issue', label: 'مشكلة ترخيص', hint: 'الترخيص متوقف أو منتهي أو تم إلغاؤه' },
-  { value: 'support', label: 'دعم فني', hint: 'استفسار تقني أو مشكلة في التطبيق' },
+  { value: 'activation', label: 'تفعيل جديد', hint: 'بدي رمز أو الرمز مش راضي يتفعّل' },
+  { value: 'device_transfer', label: 'نقل جهاز', hint: 'غيّرت الجوال وبدي أكمل عليه' },
+  { value: 'license_issue', label: 'مشكلة ترخيص', hint: 'الترخيص موقوف أو خلص' },
+  { value: 'support', label: 'دعم فني', hint: 'سؤال أو مشكلة بالبرنامج' },
 ];
 
 export function render() {
@@ -34,8 +35,9 @@ export function render() {
 
   root.appendChild(
     pageHead({
-      title: 'طلب تفعيل أو دعم',
-      sub: 'يُsend الطلب إلى لوحة الإدارة للمراجعة',
+      title: 'اطلب رمز أو مساعدة',
+      sub: 'اكتبلنا شو بدك وبنرد عليك',
+      back: () => (history.length > 1 ? history.back() : navigate('activate')),
     }),
   );
 
@@ -58,10 +60,10 @@ async function boot(host) {
   if (isInterim()) {
     host.appendChild(
       el('div.card', {}, [
-        el('h2', { class: 'card-title', text: 'إرسال طلب إلى الإدارة' }),
-        el('p', { class: 'field-hint', text: 'هذه النسخة مؤقتة ولا تحتوي على خادم تفعيل. لا يمكن إرسال طلبات التفعيل أو الدعم في هذا الوضع.' }),
-        el('p', { class: 'field-hint', text: 'البيع المحلي يستمر العمل كالمعتاد دون تأثير.' }),
-        el('button.btn.btn--secondary', {
+        el('h2', { text: 'إرسال طلب إلى الإدارة' }),
+        el('p', { class: 'muted', text: 'هذه النسخة مؤقتة ولا تحتوي على خادم تفعيل. لا يمكن إرسال طلبات التفعيل أو الدعم في هذا الوضع.' }),
+        el('p', { class: 'muted', text: 'البيع المحلي يستمر العمل كالمعتاد دون تأثير.' }),
+        el('button.btn.btn--soft', {
           type: 'button',
           text: 'العودة للرئيسية',
           onclick: () => navigate('dashboard'),
@@ -71,129 +73,108 @@ async function boot(host) {
     return;
   }
 
-  // Header card explaining what happens
-  host.appendChild(
-    el('div.card', {}, [
-      el('h2', { class: 'card-title', text: 'إرسال طلب إلى الإدارة' }),
-      el('p', { class: 'field-hint', text: 'يُرسل طلبك إلى لوحة إدارة المتاجر. لا تُرسل أي بيانات مبيعات أو مخزون — فقط المعلومات التي تكتبها أدناه.' }),
-      el('p', { class: 'field-hint', text: `الإصدار: ${appVersion} — المنصة: ${isInterim() ? 'مؤقت (interim)' : 'كامل (full)'}` }),
-    ]),
+  /** One labelled box with room for its own error message. */
+  const field = (id, label, control, hint = '') => {
+    control.id = id;
+    control.addEventListener('input', () => wrap.classList.remove('has-error'));
+    const wrap = el('div.field', {},
+      el('label.field__label', { for: id }, el('span', { text: label })),
+      control,
+      hint ? el('p.field__hint', { text: hint }) : null,
+      el('div.field__error', {}, el('span', { text: '' }))
+    );
+    return wrap;
+  };
+
+  const type = el('select.select', {},
+    ...REQUEST_TYPES.map((t) => el('option', { value: t.value, text: `${t.label}: ${t.hint}` })));
+  const store = el('input.input', { type: 'text', maxlength: '200', placeholder: 'مثال: محل النور' });
+  const requester = el('input.input', { type: 'text', maxlength: '200', placeholder: 'مثال: أحمد محمد', value: s?.displayName || '' });
+  const contact = el('input.input', { type: 'text', maxlength: '200', placeholder: 'رقم واتساب أو إيميل', value: s?.email || '' });
+  const description = el('textarea.textarea', { rows: '4', maxlength: '2000', placeholder: 'مثال: بدي رمز تفعيل لمحلي' });
+
+  const required = [
+    [store, 'اكتب اسم المحل'],
+    [requester, 'اكتب اسمك'],
+    [contact, 'اكتب رقم أو إيميل عشان نقدر نرد عليك'],
+    [description, 'اكتب شو بدك بالضبط'],
+  ];
+
+  const btn = el('button.btn.btn--primary.btn--block.btn--lg', { type: 'submit', text: 'إرسال الطلب' });
+  // One id for this form, so a retry after a lost answer is the same request.
+  const requestId = crypto.randomUUID();
+
+  const form = el('form.form-section', { novalidate: '' },
+    field('req-type', 'شو نوع الطلب؟', type),
+    field('req-store', 'اسم المحل', store),
+    field('req-requester', 'اسمك', requester),
+    field('req-contact', 'كيف نتواصل معك؟', contact),
+    field('req-description', 'شو بدك؟', description),
+    btn,
+    el('p.tiny.muted', { style: 'margin-top:10px', text: 'بينبعت بس اللي كتبته هون. مبيعاتك ومخزونك ما بينبعتوا.' })
   );
-
-  const form = el('form', { class: 'card', novalidate: '' }, [
-    // Request type
-    el('div', { class: 'form-group' }, [
-      el('label', { for: 'req-type', text: 'نوع الطلب *' }),
-      el('select', { id: 'req-type', required: '' },
-        REQUEST_TYPES.map((t) => el('option', { value: t.value, text: `${t.label} — ${t.hint}` })),
-      ),
-    ]),
-
-    // Store name
-    el('div', { class: 'form-group' }, [
-      el('label', { for: 'req-store', text: 'اسم المتجر *' }),
-      el('input', { id: 'req-store', type: 'text', required: '', placeholder: 'مثال: متجر النور للأقمشة' }),
-    ]),
-
-    // Requester name
-    el('div', { class: 'form-group' }, [
-      el('label', { for: 'req-requester', text: 'اسمك *' }),
-      el('input', { id: 'req-requester', type: 'text', required: '', placeholder: 'مثال: أحمد محمد' }),
-    ]),
-
-    // Contact (optional)
-    el('div', { class: 'form-group' }, [
-      el('label', { for: 'req-contact', text: 'طريقة التواصل (اختياري)' }),
-      el('input', { id: 'req-contact', type: 'text', placeholder: 'رقم هاتف أو بريد إلكتروني' }),
-      el('div', { class: 'field-hint', text: 'يُستخدم فقط للتواصل معك بشأن طلبك.' }),
-    ]),
-
-    // Description
-    el('div', { class: 'form-group' }, [
-      el('label', { for: 'req-description', text: 'وصف الطلب *' }),
-      el('textarea', { id: 'req-description', rows: '4', required: '', placeholder: 'اذكر ما تحتاجه بوضوح…' }),
-      el('div', { class: 'field-hint', text: 'الحد الأقصى 2000 حرف.' }),
-    ]),
-
-    el('div', { class: 'btn-group', style: 'margin-top:16px' }, [
-      el('button', { class: 'btn btn-primary', type: 'submit', text: 'إرسال الطلب' }),
-      el('button', { class: 'btn btn-secondary', type: 'button', text: 'إلغاء', onclick: () => navigate('dashboard') }),
-    ]),
-  ]);
-
-  // Pre-fill requester name from Google account if signed in
-  if (s?.email) {
-    const input = host.querySelector('#req-requester');
-    if (input) input.value = s.email;
-  }
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const btn = form.querySelector('button[type="submit"]');
+    let first = null;
+    for (const [control, message] of required) {
+      const wrap = control.closest('.field');
+      const bad = !control.value.trim();
+      wrap.classList.toggle('has-error', bad);
+      wrap.querySelector('.field__error span').textContent = bad ? message : '';
+      if (bad && !first) first = control;
+    }
+    if (first) {
+      first.focus();
+      return;
+    }
+
     btn.disabled = true;
     btn.textContent = 'جارٍ الإرسال…';
-
     try {
-      const typeSelect = form.querySelector('#req-type');
-      const storeInput = form.querySelector('#req-store');
-      const requesterInput = form.querySelector('#req-requester');
-      const contactInput = form.querySelector('#req-contact');
-      const descInput = form.querySelector('#req-description');
-
       const installId = await getOrCreateInstallId();
-
-      const payload = {
-        id: crypto.randomUUID(),
-        type: typeSelect.value,
-        storeName: storeInput.value.trim(),
-        requesterName: requesterInput.value.trim(),
-        contact: contactInput.value.trim(),
-        description: descInput.value.trim(),
-        appVersion,
-        platform: isInterim() ? 'android-interim' : 'android-full',
-        installId,
-        ...(s?.googleSub ? { googleSub: s.googleSub } : {}),
-      };
-
       const res = await fetch(buildApiUrl('/api/activation-requests'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          id: requestId,
+          type: type.value,
+          storeName: store.value.trim(),
+          requesterName: requester.value.trim(),
+          contact: contact.value.trim(),
+          description: description.value.trim(),
+          appVersion,
+          platform: isNative() ? 'android-full' : 'web',
+          installId,
+          ...(s?.googleSub ? { googleSub: s.googleSub } : {}),
+        }),
       });
-
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.message || `HTTP ${res.status}`);
-      }
-
+      if (!res.ok) throw new Error(res.status === 429 ? 'طلبات كثيرة، جرّب بعد شوي' : 'جرّب كمان مرة بعد شوي');
       const result = await res.json();
-
-      toast('تم إرسال الطلب بنجاح', 'success');
-
-      // Show reference number
-      el('div', {}, [
-        el('div.card', {}, [
-          el('h3', { text: 'رقم مرجعي لطلبك' }),
-          el('code', { class: 'mono', text: result.request.id }),
-          el('p', { class: 'field-hint', text: 'احتفظ بهذا الرقم للمراجعة لاحقًا. يمكنك مراجعة حالة الطلب من شاشة الإعدادات.' }),
-          el('button', {
-            class: 'btn btn-primary',
-            type: 'button',
-            text: 'العودة للرئيسية',
-            onclick: () => navigate('dashboard'),
-          }),
-        ]),
-      ]);
-      form.replaceChildren();
+      showSent(host, result.request.id);
     } catch (err) {
       btn.disabled = false;
       btn.textContent = 'إرسال الطلب';
-      toast(`تعذّر الإرسال: ${err.message}`, 'error');
+      const offline = err instanceof TypeError;
+      toast(`ما انبعت الطلب. ${offline ? 'تأكد من الإنترنت' : err.message}`, 'err', 5000);
     }
   });
 
   host.appendChild(form);
+}
+
+/** Replaces the form once the request is in, so it is clear it went through. */
+function showSent(host, id) {
+  clear(host);
+  host.appendChild(
+    el('div.form-section', { style: 'text-align:center' },
+      el('h3', { text: 'وصلنا طلبك' }),
+      el('p.muted', { style: 'margin:8px 0 14px', text: 'بنتواصل معك على الرقم أو الإيميل اللي كتبته. هاد رقم الطلب إذا سألت عنه:' }),
+      el('b', { id: 'req-sent-id', dir: 'ltr', style: 'display:block;font-size:22px;letter-spacing:1px;margin-bottom:16px', text: String(id).slice(0, 8).toUpperCase() }),
+      el('button.btn.btn--primary.btn--block', { type: 'button', text: 'تمام', onClick: () => navigate('activate') })
+    )
+  );
 }
 
 /** Persists a random install id so the same device can be recognized. */

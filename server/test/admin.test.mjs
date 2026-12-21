@@ -571,15 +571,15 @@ test('ADMIN: revoking a licence invalidates its live sessions', async () => {
     await request(app, `/api/admin/licenses/${id}/revoke`, { method: 'POST', headers });
 
     // The token would still authenticate if revocation did not kill it, so this
-    // is the assertion that revocation reaches the sessions. The answer is
-    // 401 and not 403 because the row is gone: there is no longer a session to
-    // say anything about.
+    // is the assertion that revocation reaches the sessions. The answer
+    // names the revocation, so the app can stop selling instead of mistaking it
+    // for a lost session.
     const after = await request(app, '/api/license/verify', {
       method: 'POST',
       body: { sessionToken: session.sessionToken, installId: 'install-alpha' },
     });
-    assert.equal(after.status, 401);
-    assert.equal(after.body.error.code, ERROR_CODES.INVALID_SESSION);
+    assert.equal(after.status, 403);
+    assert.equal(after.body.error.code, ERROR_CODES.LICENSE_REVOKED);
   } finally {
     app.close();
   }

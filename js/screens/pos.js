@@ -41,6 +41,11 @@ let category = 'all';
 const activeScreens = [];
 
 export function render(params = []) {
+  // A new visit starts with every product showing. A search left over from the
+  // last sale used to hide the rest with an empty-looking box above it.
+  query = '';
+  category = 'all';
+
   const root = el('div.screen', { id: 'screen-pos' });
 
   // POS is sale-only. Sale history belongs to Reports, and registering a

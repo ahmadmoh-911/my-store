@@ -17,9 +17,10 @@
  * per line, and the money in one block at the bottom.
  */
 import { icon } from './icons.js';
-import { ltr, el, fromHTML, clear, money, moneyHTML, fmtDate, fmtTime } from './utils.js';
-import { openSheet, confirmDialog, toast } from './components.js';
-import { updateSale, refundSale, getSettings, listProducts } from './db.js';
+import { ltr, el, fromHTML, clear, money, moneyHTML, escapeHTML, fmtDate, fmtTime } from './utils.js';
+import { openSheet, toast } from './components.js';
+import { updateSale, getSettings, listProducts, listRefundsOf, refundableQty } from './db.js';
+import { openRefundSheet } from './refund-sheet.js';
 import { saleTotals } from './money.js';
 
 const PAYMENTS = [
@@ -77,6 +78,9 @@ export function openInvoiceSheet(sale, opts = {}) {
     draft.note = pristine.note;
   }
   let editing = false;
+  let saving = false;
+  /** Earlier returns on this invoice; null until they are read. */
+  let refunds = null;
   let currency = 'ILS';
   /** productId → product, so each line can show the picture of what was sold. */
   let images = new Map();
@@ -86,10 +90,14 @@ export function openInvoiceSheet(sale, opts = {}) {
 
   const sheet = openSheet({ title: `فاتورة ${ltr(sale.receiptNo || '')}`, body, foot });
 
-  Promise.all([getSettings(), listProducts()]).then(([s, products]) => {
+  Promise.all([getSettings(), listProducts(), listRefundsOf(sale.id)]).then(([s, products, prior]) => {
+    refunds = prior;
     currency = s.currency || 'ILS';
     images = new Map((products || []).map((p) => [p.id, p.image || '']));
     paint();
+  }).catch((err) => {
+    console.error('[invoice] load failed', err);
+    toast('تعذّر تحميل الفاتورة، سكّرها وافتحها كمان مرة', 'err');
   });
 
   paint();
@@ -107,25 +115,28 @@ export function openInvoiceSheet(sale, opts = {}) {
 
     if (editing) {
       foot.appendChild(
-        el('button.btn.btn--ghost', { type: 'button', onClick: () => { discardEdits(); editing = false; paint(); } },
-          fromHTML(icon('x')), el('span', { text: 'إلغاء' }))
+        el('button.btn', { type: 'button', onClick: () => { discardEdits(); editing = false; paint(); } },
+          el('span', { text: 'رجوع بدون حفظ' }))
       );
       foot.appendChild(
-        el('button.btn.btn--primary', { type: 'button', onClick: save }, fromHTML(icon('check')), el('span', { text: 'حفظ التعديل' }))
+        el('button.btn.btn--primary', { type: 'button', disabled: saving ? '' : null, onClick: save }, fromHTML(icon('check')), el('span', { text: 'حفظ التعديل' }))
       );
-    } else {
-      foot.appendChild(
-        el('button.btn.btn--ghost', { type: 'button', onClick: onRefund },
-          fromHTML(icon('refresh')), el('span', { text: 'استرجاع كامل' }))
-      );
-      foot.appendChild(
-        el('button.btn.btn--ghost', { type: 'button', onClick: onPartialRefund },
-          fromHTML(icon('refresh')), el('span', { text: 'استرجاع جزئي' }))
-      );
-      foot.appendChild(
-        el('button.btn.btn--primary', { type: 'button', onClick: () => { editing = true; paint(); } },
-          fromHTML(icon('pencil')), el('span', { text: 'تعديل' }))
-      );
+    } else if (refunds) {
+      // An invoice with a return on it can no longer be edited (the pieces would
+      // go back on the shelf twice), and a fully returned one has nothing left.
+      const left = refundableQty(sale, refunds).reduce((a, b) => a + b, 0);
+      if (left > 0) {
+        foot.appendChild(
+          el('button.btn', { type: 'button', onClick: onRefund },
+            fromHTML(icon('refresh')), el('span', { text: 'إرجاع' }))
+        );
+      }
+      if (!refunds.length) {
+        foot.appendChild(
+          el('button.btn.btn--primary', { type: 'button', onClick: () => { editing = true; paint(); } },
+            fromHTML(icon('pencil')), el('span', { text: 'تعديل' }))
+        );
+      }
     }
   }
 
@@ -152,7 +163,13 @@ export function openInvoiceSheet(sale, opts = {}) {
       return { ...it, cost, revenue, totalCost, profit };
     });
 
-    const totalProfit = itemsWithProfit.reduce((sum, it) => sum + it.profit, 0);
+    // What is left after the discount, the extra amount and the returns: the
+    // lines alone would report a profit the shop never took.
+    const back = (refunds || []).reduce((s, r) => s + (Number(r.totalRefunded) || 0), 0);
+    const costBack = (refunds || []).reduce((s, r) => s + (Number(r.costTotalRefunded) || 0), 0);
+    const totalCost = itemsWithProfit.reduce((sum, it) => sum + it.totalCost, 0);
+    const totalProfit = Math.round((t.total - back - (totalCost - costBack)) * 100) / 100;
+    const left = refunds ? refundableQty(sale, refunds).reduce((a, b) => a + b, 0) : 0;
 
     return el(
       'div',
@@ -175,6 +192,17 @@ export function openInvoiceSheet(sale, opts = {}) {
           el('span.inv-head__fact', {}, fromHTML(icon('cash')), el('span', { text: payLabel }))
         )
       ),
+
+      refunds && refunds.length
+        ? el('div.inv-returned', {},
+            fromHTML(icon('refresh')),
+            el('div', {},
+              el('b', { text: left ? 'رجع جزء من هالفاتورة' : 'هالفاتورة مرجّعة بالكامل' }),
+              ...refunds.map((r) => el('div', {
+                html: `${escapeHTML(fmtDate(r.refundDate || r.createdAt, true))}: ${escapeHTML((r.items || []).map((l) => `${l.name} ×${l.qty}`).join('، '))} (${moneyHTML(r.totalRefunded, currency)})`,
+              })),
+              el('small', { text: 'فاتورة عليها إرجاع ما بتتعدّل، عشان ما يخرب حساب المخزن.' })))
+        : null,
 
       /* one card per line: what, which variant, how many, at what price */
       el(
@@ -222,6 +250,9 @@ export function openInvoiceSheet(sale, opts = {}) {
           ? el('div.inv-total', { style: 'color:var(--emerald)' }, el('span', { text: 'إضافة' }), el('span', { html: `+${moneyHTML(t.increase, currency)}` }))
           : null,
         el('div.inv-total.inv-total--grand', {}, el('span', { text: 'الإجمالي' }), el('span', { html: moneyHTML(t.total, currency) })),
+        back > 0.004
+          ? el('div.inv-total', {}, el('span', { text: 'رجع للزبون' }), el('span', { html: `−${moneyHTML(back, currency)}` }))
+          : null,
         el('div.inv-total.inv-total--grand', { style: 'color:var(--emerald);border-top:2px solid var(--emerald)' }, el('span', { text: 'صافي الربح' }), el('span', { html: moneyHTML(totalProfit, currency) }))
       ),
 
@@ -259,12 +290,12 @@ export function openInvoiceSheet(sale, opts = {}) {
             inputmode: 'decimal',
             value: String(it.price),
             'aria-label': 'سعر الوحدة',
-            onInput: (e) => { it.price = nonNeg(e.target.value); refreshTotalsOnly(); },
+            onInput: (e) => { it.price = nonNeg(e.target.value); it.priceManual = true; refreshTotalsOnly(); },
             // A refused value is shown as refused: an empty box, not a minus
             // sign the owner has to spot and delete themselves.
             onBlur: (e) => { e.target.value = String(nonNeg(e.target.value)); },
           }),
-          el('div.inv-item__sum', { html: moneyHTML(it.qty * it.price, currency) }),
+          el('div.inv-item__sum', { title: 'مجموع السطر', html: moneyHTML(it.qty * it.price, currency) }),
           el('button.inv-item__x', {
             type: 'button',
             'aria-label': 'حذف الصنف',
@@ -275,7 +306,7 @@ export function openInvoiceSheet(sale, opts = {}) {
     });
 
     if (!draft.items.length) {
-      rows.appendChild(el('p.inv-warn', { text: 'لا توجد أصناف — الحفظ سيجعل الفاتورة بقيمة صفر.' }));
+      rows.appendChild(el('p.inv-warn', { text: 'ما ضل ولا صنف بالفاتورة. إذا الزبون رجّع كل شي، ارجع واضغط «إرجاع».' }));
     }
 
     const totalsHost = el('div.inv-totals');
@@ -329,6 +360,9 @@ export function openInvoiceSheet(sale, opts = {}) {
       if (t.discount > 0.004) {
         host.appendChild(el('div.inv-total.inv-total--off', {}, el('span', { text: 'الخصم' }), el('span', { html: `−${moneyHTML(t.discount, currency)}` })));
       }
+      if (t.increase > 0.004) {
+        host.appendChild(el('div.inv-total', { style: 'color:var(--emerald)' }, el('span', { text: 'إضافة' }), el('span', { html: `+${moneyHTML(t.increase, currency)}` })));
+      }
       host.appendChild(el('div.inv-total.inv-total--grand', {}, el('span', { text: 'الإجمالي' }), el('span', { html: moneyHTML(t.total, currency) })));
     }
 
@@ -350,108 +384,24 @@ export function openInvoiceSheet(sale, opts = {}) {
     paint();
   }
 
-  async function onRefund() {
-    // Full refund: every line, every piece. The original sale stays intact for
-    // audit; a separate refund record is created.
-    const ok = await confirmDialog({
-      title: 'استرجاع الفاتورة بالكامل',
-      message: 'سيتم تسجيل استرجاع كامل للفاتورة وإرجاع الكميات إلى المخزون. الفاتورة الأصلية تبقى محفوظة للتتبع.',
-      confirmLabel: 'تأكيد الاسترجاع الكامل',
-      danger: true,
+  function onRefund() {
+    sheet.close();
+    openRefundSheet(sale, {
+      prior: refunds || [],
+      currency,
+      images,
+      onDone: () => opts.onRefund && opts.onRefund(),
     });
-    if (!ok) return;
-    try {
-      await refundSale(sale.id, {
-        idempotencyKey: `refund-${sale.id}-full-${Date.now()}`,
-      });
-      sheet.close();
-      toast('تم تسجيل استرجاع الفاتورة بالكامل', 'ok');
-      opts.onRefund && opts.onRefund();
-    } catch (err) {
-      console.error('[invoice] refund failed', err);
-      toast('تعذّر الاسترجاع', 'err');
-    }
-  }
-
-  /** Partial refund: choose which lines and quantities to return. */
-  async function onPartialRefund() {
-    const items = draft.items || [];
-    if (items.length === 0) {
-      toast('لا توجد أصناف للاسترجاع', 'warn');
-      return;
-    }
-
-    const host = el('div', { style: 'display:flex;flex-direction:column;gap:12px' });
-    const inputs = items.map((it, idx) => {
-      const row = el('div', { style: 'display:flex;flex-direction:column;gap:6px' }, [
-        el('div', { style: 'display:flex;justify-content:space-between;gap:8px' }, [
-          // Text, not markup: moneyHTML() returns HTML and was shown to the
-          // cashier as `120<span class="cur">ILS</span>`. The sale's own
-          // currency, not a hard-coded ILS.
-          el('span', { text: `${it.name} (${it.qty} × ${money(it.price, currency)})` }),
-          el('span.tiny.muted', { text: `المتوفر: ${it.qty}` }),
-        ]),
-        el('input.input', {
-          type: 'number',
-          inputmode: 'numeric',
-          min: '0',
-          max: String(it.qty),
-          value: String(it.qty),
-          style: 'width:96px',
-          'aria-label': `كمية الاسترجاع — ${it.name}`,
-        }),
-      ]);
-      row.querySelector('input').dataset.idx = String(idx);
-      return row;
-    });
-    host.append(...inputs);
-
-    const confirmed = await confirmDialog({
-      title: 'استرجاع جزئي',
-      message: host,
-      confirmLabel: 'تأكيد الاسترجاع الجزئي',
-      danger: true,
-    });
-    if (!confirmed) return;
-
-    const refundItems = [];
-    let anyRequested = false;
-    for (let i = 0; i < items.length; i++) {
-      const input = host.querySelector(`input[data-idx='${i}']`);
-      const qty = Math.round(Number(input?.value) || 0);
-      const sold = Number(items[i].qty) || 0;
-      if (qty < 0 || qty > sold) {
-        toast(`كمية «${items[i].name}» لازم تكون بين 0 و ${sold}`, 'warn');
-        return;
-      }
-      if (qty > 0) {
-        refundItems.push({ productId: items[i].productId, size: items[i].size, color: items[i].color, qty });
-        anyRequested = true;
-      }
-    }
-
-    if (!anyRequested) {
-      toast('يجب اختيار كمية واحدة على الأقل', 'warn');
-      return;
-    }
-
-    try {
-      await refundSale(sale.id, {
-        items: refundItems,
-        idempotencyKey: `refund-${sale.id}-partial-${Date.now()}`,
-      });
-      sheet.close();
-      toast('تم تسجيل الاسترجاع الجزئي', 'ok');
-      opts.onRefund && opts.onRefund();
-    } catch (err) {
-      console.error('[invoice] partial refund failed', err);
-      // The database explains what was wrong (quantity over what was sold, a
-      // line no longer on the invoice); say it instead of a bare failure.
-      toast(err && err.message ? `تعذّر الاسترجاع الجزئي: ${err.message}` : 'تعذّر الاسترجاع الجزئي', 'err');
-    }
   }
 
   async function save() {
+    if (saving) return;
+    if (!draft.items.length) {
+      toast('لازم يضل صنف واحد على الأقل. لإرجاع كل شي استعمل «إرجاع».', 'warn', 5000);
+      return;
+    }
+    saving = true;
+    paint();
     const payload = {
       items: draft.items,
       discountType: draft.discountType,
@@ -461,13 +411,17 @@ export function openInvoiceSheet(sale, opts = {}) {
       priceIncrease: draft.priceIncrease,
     };
     try {
-      await updateSale(sale.id, payload);
+      const saved = await updateSale(sale.id, payload);
       sheet.close();
-      toast('تم حفظ تعديل الفاتورة', 'ok');
+      const total = saved?.total ?? totalsOf(draft.items, draft.discountType, draft.discountValue, draft.priceIncrease).total;
+      toast(`تم حفظ التعديل. صار الإجمالي ${money(total, currency)}`, 'ok', 4000);
+      import('./screens/products.js').then((m) => m.invalidate()).catch(() => {});
       opts.onChanged && opts.onChanged();
     } catch (err) {
       console.error('[invoice] save failed', err);
-      toast('تعذّر حفظ التعديل', 'err');
+      saving = false;
+      paint();
+      toast(err?.message ? `ما انحفظ التعديل: ${err.message}` : 'ما انحفظ التعديل، جرّب كمان مرة', 'err', 5000);
     }
   }
 }

@@ -1022,6 +1022,9 @@ export async function updateSale(saleId, patch) {
         qty: nonNegInt(it.qty),
         price: nonNeg(it.price),
         costPrice: nonNeg(it.costPrice),
+        // A price the owner typed on this invoice stays what they typed; only
+        // untouched lines follow the price of the lot they come from.
+        ...(it.priceManual === true ? { priceManual: true } : {}),
       }))
       .filter((it) => it.qty > 0);
 
@@ -1054,6 +1057,15 @@ export async function updateSale(saleId, patch) {
    */
   const oldConsumed = (old.stockBatchesConsumed || []).filter((c) => c && c.batchId && c.qty > 0);
   const recordsPath = oldConsumed.length > 0;
+  // Only the payment, the discount or the note changed: the pieces stay with
+  // the lots they were sold from, so the lines and their prices do not move.
+  const sameLines =
+    recordsPath &&
+    newItems.length === oldItems.length &&
+    newItems.every((it, i) =>
+      mapKey(it) === mapKey(oldItems[i]) &&
+      it.qty === (Number(oldItems[i].qty) || 0) &&
+      it.price === nonNeg(oldItems[i].price));
 
   // Exact totals are computed inside the transaction, from the final lines.
   const discountType = patch.discountType || old.discountType || 'fixed';
@@ -1064,13 +1076,27 @@ export async function updateSale(saleId, patch) {
   const variants = [...new Set([...oldItems, ...newItems].map(keyOf))];
 
   let updated = null;
-  await multiTx([STORES.sales, STORES.products, STORES.stockBatches], 'readwrite', (store, t, fail) => {
-    readStock(store, { productIds, variants, lotIds: oldConsumed.map((c) => c.batchId) }, (lots, products) => {
+  await multiTx([STORES.sales, STORES.products, STORES.stockBatches, STORES.refunds], 'readwrite', (store, t, fail) => {
+    // An invoice with a refund on it is closed: the edit would put the returned
+    // pieces back on the shelf a second time.
+    const refundReq = store(STORES.refunds).index('originalSaleId').getAll(saleId);
+    refundReq.onerror = () => fail(refundReq.error);
+    refundReq.onsuccess = () => {
+      if ((refundReq.result || []).length) {
+        fail(new Error('الفاتورة عليها إرجاع، فلا يمكن تعديلها'));
+        return;
+      }
+      applyEdit();
+    };
+    const applyEdit = () => readStock(store, { productIds, variants, lotIds: oldConsumed.map((c) => c.batchId) }, (lots, products) => {
       let lines;
       let consumed = [];
       let totals;
       try {
-        if (recordsPath) {
+        if (sameLines) {
+          lines = old.items;
+          consumed = old.stockBatchesConsumed;
+        } else if (recordsPath) {
           // Make the shelf whole first (oldest-then-reverse order, exactly as
           // before), then take the new amounts. `takeLots` refuses if the
           // restored shelf cannot cover them — and that throw aborts the whole
@@ -1081,7 +1107,8 @@ export async function updateSale(saleId, patch) {
             const taken = takeLots(lots, it.productId, keyOf(it), it.qty);
             // «سعر البيع يتبع الدفعة»: an edit reprices from the lots the same
             // way a fresh sale does — one stored line per distinct lot price.
-            for (const g of groupTakesByPrice(taken)) {
+            const groups = it.priceManual ? [{ price: it.price, qty: it.qty, takes: taken }] : groupTakesByPrice(taken);
+            for (const g of groups) {
               const lineIndex = lines.length;
               lines.push({
                 productId: it.productId,
@@ -1092,6 +1119,7 @@ export async function updateSale(saleId, patch) {
                 price: g.price,
                 costPrice: lineUnitCost(g.takes, g.qty),
                 costTotal: Number(lineCostAgorot(g.takes)) / 100,
+                ...(it.priceManual ? { priceManual: true } : {}),
               });
               for (const c of g.takes) consumed.push({ ...c, lineIndex });
             }
@@ -1264,237 +1292,20 @@ export function refundSale(saleId, options = {}) {
 
   function writeRefund() {
     return multiTx([STORES.sales, STORES.products, STORES.stockBatches, STORES.refunds], 'readwrite', (store, t, fail) => {
-      const salesStore = store(STORES.sales);
-      const saleReq = salesStore.get(saleId);
+      const saleReq = store(STORES.sales).get(saleId);
+      saleReq.onerror = () => fail(saleReq.error);
       saleReq.onsuccess = () => {
         const sale = saleReq.result;
         if (!sale) {
           fail(new Error('الفاتورة غير موجودة'));
           return;
         }
-
-        const items = sale.items || [];
-        const consumed = (sale.stockBatchesConsumed || []).filter((c) => c && c.batchId && c.qty > 0);
-
-        // ── Determine what is being refunded ──
-        let refundLines; // [{productId, name, size, color, qty, price, costPrice, lineIndex}]
-        let totalRefundedAgorot = 0n;
-        let costTotalRefundedAgorot = 0n;
-
-        if (requestedItems && requestedItems.length > 0) {
-          // Partial refund: validate each requested line and build refund lines.
-          // Amounts are computed below from actual consumed batches (LIFO), not
-          // from the input line's price, because a sale line may be split across
-          // multiple batches at different prices (Option A).
-          refundLines = [];
-          for (const req of requestedItems) {
-            const lineIdx = items.findIndex((it) =>
-              it.productId === req.productId &&
-              it.size === req.size &&
-              it.color === req.color &&
-              (Number(it.qty) || 0) > 0
-            );
-            if (lineIdx < 0) {
-              fail(new Error(`السطر المطلوب استرجاعه غير موجود في الفاتورة: ${req.productId}`));
-              return;
-            }
-            const soldQty = Number(items[lineIdx].qty) || 0;
-            const refundQty = Math.round(Number(req.qty) || 0);
-            if (refundQty <= 0) continue;
-            if (refundQty > soldQty) {
-              fail(new Error(`الكمية المطلوبة استرجاعها (${refundQty}) أكبر من الكمية المباعة (${soldQty})`));
-              return;
-            }
-            const line = { ...items[lineIdx], qty: refundQty };
-            refundLines.push({ ...line, lineIndex: lineIdx });
-          }
-        } else {
-          // Full refund: every line, every piece.
-          refundLines = items.map((it, i) => ({ ...it, lineIndex: i }));
-        }
-
-        if (refundLines.length === 0) {
-          fail(new Error('لا يوجد شيء لاسترجاعه'));
-          return;
-        }
-
-        // ── Read stock for restoring batches ──
-        readStock(
-          store,
-          {
-            productIds: [...new Set(refundLines.map((l) => l.productId))],
-            variants: [...new Set(refundLines.map((l) => `${l.size || ''}|${l.color || ''}`))],
-            lotIds: consumed.map((c) => c.batchId),
-          },
-          (lots, products) => {
-            // Build batchId → batch details for matching consumed batches to variants.
-            const batchById = new Map();
-            for (const b of lots) batchById.set(b.id, b);
-
-            // ── Compute actual refund amounts from consumed batches (LIFO) ──
-            // A sale line may be split across multiple batches at different prices
-            // (Option A), so the input line's price is not authoritative. We
-            // allocate the refunded qty across the consumed batches for that
-            // variant, most recently consumed first, and compute amounts from
-            // each batch's actual selling price and cost price.
-            if (requestedItems && requestedItems.length > 0) {
-              // Group consumed batches by product/size/color variant.
-              const consumedByVariant = new Map();
-              for (const c of consumed) {
-                const b = batchById.get(c.batchId);
-                if (!b) continue;
-                const key = `${b.productId}|${b.size || ''}|${b.color || ''}`;
-                if (!consumedByVariant.has(key)) consumedByVariant.set(key, []);
-                consumedByVariant.get(key).push(c);
-              }
-
-              for (const line of refundLines) {
-                const key = `${line.productId}|${line.size || ''}|${line.color || ''}`;
-                const variantConsumed = (consumedByVariant.get(key) || []).reverse(); // LIFO
-                let remaining = Number(line.qty);
-                for (const c of variantConsumed) {
-                  if (remaining <= 0) break;
-                  const take = Math.min(remaining, Number(c.qty));
-                  totalRefundedAgorot += BigInt(take) * toMicro(c.sellingPrice);
-                  costTotalRefundedAgorot += BigInt(take) * toMicro(c.costPrice || 0);
-                  remaining -= take;
-                }
-              }
-            } else {
-              // Full refund: amounts are computed below in the restore section
-              // from refundLines (legacy sales have no consumed batches).
-            }
-
-            // Determine which batches to restore.
-            // Full refund: restore all consumed batches.
-            // Partial refund: restore only the batches for the refunded qty,
-            // in reverse consumption order (LIFO within the sale).
-            const batchesToRestore = [];
-            const freshLots = [];
-
-            if (requestedItems && requestedItems.length > 0) {
-              // Partial refund: group restore qty by product/size/color variant.
-              const restoreByVariant = new Map();
-              for (const line of refundLines) {
-                const key = `${line.productId}|${line.size || ''}|${line.color || ''}`;
-                const existing = restoreByVariant.get(key) || {
-                  qty: 0, productId: line.productId, size: line.size,
-                  color: line.color, costPrice: line.costPrice, sellingPrice: line.price
-                };
-                existing.qty += Number(line.qty) || 0;
-                restoreByVariant.set(key, existing);
-              }
-
-              for (const [, restore] of restoreByVariant) {
-                let remaining = restore.qty;
-                // Consumed batches for this variant, in reverse consumption order.
-                const variantConsumed = consumed.filter((c) => {
-                  const b = batchById.get(c.batchId);
-                  return b && b.productId === restore.productId
-                    && b.size === restore.size && b.color === restore.color;
-                }).reverse();
-
-                for (const c of variantConsumed) {
-                  if (remaining <= 0) break;
-                  const restoreQty = Math.min(remaining, Number(c.qty));
-                  batchesToRestore.push({ batchId: c.batchId, qty: restoreQty });
-                  remaining -= restoreQty;
-                }
-
-                if (remaining > 0) {
-                  freshLots.push({
-                    productId: restore.productId, size: restore.size, color: restore.color,
-                    qty: remaining, costPrice: restore.costPrice, sellingPrice: restore.sellingPrice,
-                  });
-                }
-              }
-            } else {
-              // Full refund: restore all consumed batches, and for any refunded
-              // qty not covered by batch records (legacy sales without lots),
-              // file fresh lots at the line's recorded cost.
-              const coveredByVariant = new Map();
-              for (const c of consumed) {
-                const b = batchById.get(c.batchId);
-                if (!b) continue;
-                const key = `${b.productId}|${b.size || ''}|${b.color || ''}`;
-                coveredByVariant.set(key, (coveredByVariant.get(key) || 0) + Number(c.qty));
-              }
-              for (const line of refundLines) {
-                const key = `${line.productId}|${line.size || ''}|${line.color || ''}`;
-                const coveredQty = coveredByVariant.get(key) || 0;
-                const lineQty = Number(line.qty) || 0;
-                const remaining = Math.max(0, lineQty - coveredQty);
-                totalRefundedAgorot += BigInt(lineQty) * toMicro(line.price);
-                costTotalRefundedAgorot += BigInt(lineQty) * toMicro(line.costPrice || 0);
-                if (remaining > 0) {
-                  freshLots.push({
-                    productId: line.productId, size: line.size, color: line.color,
-                    qty: remaining, costPrice: line.costPrice, sellingPrice: line.price,
-                  });
-                }
-              }
-              for (const c of [...consumed].reverse()) {
-                batchesToRestore.push({ batchId: c.batchId, qty: c.qty });
-              }
-            }
-
-            // Apply batch restorations.
-            for (const { batchId, qty } of batchesToRestore) {
-              returnToLot(lots, batchId, qty);
-            }
-
-            // For quantities not covered by batch records, file fresh lots.
-            for (const fl of freshLots) {
-              lots.push(freshLot(fl));
-            }
-
-            // Update variant quantities: put refunded pieces back on the shelf.
-            const nowIso = new Date().toISOString();
-            for (const p of products.values()) {
-              for (const line of refundLines) {
-                if (line.productId !== p.id) continue;
-                const v = (p.variants || []).find((x) => x.size === line.size && x.color === line.color);
-                if (v) v.quantity = (Number(v.quantity) || 0) + (Number(line.qty) || 0);
-              }
-              p.updatedAt = nowIso;
-            }
-
-            // Build the refund record.
-            const totalRefunded = Number(microToAgorot(totalRefundedAgorot)) / 100;
-            const costTotalRefunded = Number(microToAgorot(costTotalRefundedAgorot)) / 100;
-
-            const refundRecord = {
-              id: refundId,
-              originalSaleId: saleId,
-              originalReceiptNo: sale.receiptNo || null,
-              items: refundLines.map((l) => ({
-                productId: l.productId,
-                name: l.name,
-                size: l.size,
-                color: l.color,
-                qty: Number(l.qty) || 0,
-                price: nonNeg(l.price),
-                costPrice: nonNeg(l.costPrice),
-                lineIndex: l.lineIndex,
-              })),
-              totalRefunded: round2(totalRefunded),
-              costTotalRefunded: round2(costTotalRefunded),
-              paymentMethod: paymentMethod || sale.paymentMethod || 'cash',
-              reason: String(reason || '').trim(),
-              status: 'completed',
-              refundDate: now,
-              createdAt: now,
-            };
-
-            store(STORES.refunds).put(refundRecord);
-            for (const b of lots) store(STORES.stockBatches).put(b);
-            for (const p of products.values()) store(STORES.products).put(p);
-            // The sale is NOT deleted — it stays as the historical record.
-          },
-          fail
-        );
+        // Earlier refunds of the same invoice, read in the SAME transaction:
+        // what already came back cannot come back again.
+        const priorReq = store(STORES.refunds).index('originalSaleId').getAll(saleId);
+        priorReq.onerror = () => fail(priorReq.error);
+        priorReq.onsuccess = () => applyRefund(store, fail, sale, priorReq.result || []);
       };
-      saleReq.onerror = () => fail(saleReq.error);
       return null;
     }).then(() => {
       return get(STORES.refunds, refundId).then((refund) => {
@@ -1503,7 +1314,215 @@ export function refundSale(saleId, options = {}) {
       });
     });
   }
+
+  function applyRefund(store, fail, sale, prior) {
+    const items = sale.items || [];
+    const left = refundableQty(sale, prior);
+
+    // ── What is being refunded: named lines, or everything still out there ──
+    const refundLines = [];
+    if (requestedItems && requestedItems.length > 0) {
+      const asked = new Map(); // lineIndex → qty
+      for (const req of requestedItems) {
+        const want = Math.round(Number(req.qty) || 0);
+        if (want <= 0) continue;
+        const same = (it) =>
+          it.productId === req.productId &&
+          (it.size || '') === (req.size || '') &&
+          (it.color || '') === (req.color || '');
+        // A line named by its index is that line. Without one, the variant's
+        // lines are filled last-sold first, the order the lots give back in.
+        const idxs = Number.isInteger(req.lineIndex)
+          ? (items[req.lineIndex] && same(items[req.lineIndex]) ? [req.lineIndex] : [])
+          : items.map((it, i) => (same(it) ? i : -1)).filter((i) => i >= 0).reverse();
+        if (!idxs.length) {
+          fail(new Error('الصنف المطلوب إرجاعه غير موجود في الفاتورة'));
+          return;
+        }
+        const free = (i) => left[i] - (asked.get(i) || 0);
+        const can = idxs.reduce((n, i) => n + free(i), 0);
+        if (want > can) {
+          fail(new Error(
+            can > 0
+              ? `باقي ${can} قطعة فقط يمكن إرجاعها من «${items[idxs[0]].name}»`
+              : `«${items[idxs[0]].name}» مرجّع بالكامل من قبل`
+          ));
+          return;
+        }
+        let rest = want;
+        for (const i of idxs) {
+          const n = Math.min(rest, free(i));
+          if (n > 0) asked.set(i, (asked.get(i) || 0) + n);
+          rest -= n;
+        }
+      }
+      for (const [i, qty] of asked) refundLines.push({ ...items[i], qty, lineIndex: i });
+    } else {
+      items.forEach((it, i) => {
+        if (left[i] > 0) refundLines.push({ ...it, qty: left[i], lineIndex: i });
+      });
+    }
+
+    if (refundLines.length === 0) {
+      fail(new Error(prior.length ? 'هذه الفاتورة مرجّعة بالكامل من قبل' : 'لا يوجد شيء لاسترجاعه'));
+      return;
+    }
+
+    const consumed = (sale.stockBatchesConsumed || []).filter((c) => c && c.batchId && c.qty > 0);
+
+    readStock(
+      store,
+      {
+        productIds: [...new Set(refundLines.map((l) => l.productId))],
+        variants: [...new Set(refundLines.map((l) => `${l.size || ''}|${l.color || ''}`))],
+        lotIds: consumed.map((c) => c.batchId),
+      },
+      (lots, products) => {
+        const lotById = new Map(lots.map((b) => [b.id, b]));
+        // The lots this sale drew from, most recently consumed first, each with
+        // what it still has to give back.
+        const takes = consumed
+          .filter((c) => lotById.has(c.batchId))
+          .map((c) => ({ ...c, left: Number(c.qty) || 0, lot: lotById.get(c.batchId) }))
+          .reverse();
+        const matches = (c, line) =>
+          c.lot.productId === line.productId &&
+          (c.lot.size || '') === (line.size || '') &&
+          (c.lot.color || '') === (line.color || '');
+        /** Hands `line.qty` pieces back to the lots they came from. */
+        const giveBack = (line) => {
+          const out = [];
+          let rest = Number(line.qty) || 0;
+          const own = takes.filter((c) => matches(c, line) && c.lineIndex === line.lineIndex);
+          const others = takes.filter((c) => matches(c, line) && c.lineIndex !== line.lineIndex);
+          for (const c of [...own, ...others]) {
+            const n = Math.min(rest, c.left);
+            if (n <= 0) continue;
+            c.left -= n;
+            rest -= n;
+            out.push({ batchId: c.batchId, qty: n, costPrice: c.costPrice });
+          }
+          return { out, rest };
+        };
+        // Replay the earlier refunds so their pieces are not handed back twice.
+        for (const r of prior) for (const line of r.items || []) giveBack(line);
+
+        let costMicro = 0n;
+        for (const line of refundLines) {
+          const { out, rest } = giveBack(line);
+          for (const c of out) {
+            returnToLot(lots, c.batchId, c.qty);
+            costMicro += BigInt(c.qty) * toMicro(c.costPrice || 0);
+          }
+          if (rest > 0) {
+            // Legacy sales have no lot records: file the pieces as a fresh lot.
+            costMicro += BigInt(rest) * toMicro(line.costPrice || 0);
+            lots.push(freshLot({
+              productId: line.productId, size: line.size, color: line.color,
+              qty: rest, costPrice: line.costPrice, sellingPrice: line.price,
+            }));
+          }
+          const p = products.get(line.productId);
+          if (!p) continue;
+          const v = (p.variants || []).find((x) => x.size === line.size && x.color === line.color);
+          if (v) v.quantity = (Number(v.quantity) || 0) + line.qty;
+          p.updatedAt = now;
+        }
+
+        const refundRecord = {
+          id: refundId,
+          originalSaleId: saleId,
+          originalReceiptNo: sale.receiptNo || null,
+          items: refundLines.map((l) => ({
+            productId: l.productId,
+            name: l.name,
+            size: l.size,
+            color: l.color,
+            qty: Number(l.qty) || 0,
+            price: nonNeg(l.price),
+            costPrice: nonNeg(l.costPrice),
+            lineIndex: l.lineIndex,
+          })),
+          totalRefunded: refundAmount(sale, prior, refundLines),
+          costTotalRefunded: Number(microToAgorot(costMicro)) / 100,
+          paymentMethod: paymentMethod || sale.paymentMethod || 'cash',
+          reason: String(reason || '').trim(),
+          status: 'completed',
+          refundDate: now,
+          createdAt: now,
+        };
+
+        store(STORES.refunds).put(refundRecord);
+        for (const b of lots) store(STORES.stockBatches).put(b);
+        for (const p of products.values()) store(STORES.products).put(p);
+        // The sale is NOT deleted — it stays as the historical record.
+      },
+      fail
+    );
+  }
 }
+
+/**
+ * How many pieces of each invoice line can still come back.
+ *
+ * @param {object} sale
+ * @param {object[]} prior  refund records of this same sale
+ * @returns {number[]} one figure per `sale.items` entry
+ */
+export function refundableQty(sale, prior = []) {
+  const items = sale.items || [];
+  const left = items.map((it) => Math.max(0, Math.round(Number(it.qty) || 0)));
+  for (const r of prior) {
+    for (const line of r.items || []) {
+      let n = Math.max(0, Math.round(Number(line.qty) || 0));
+      const same = items
+        .map((it, i) => i)
+        .filter((i) =>
+          items[i].productId === line.productId &&
+          (items[i].size || '') === (line.size || '') &&
+          (items[i].color || '') === (line.color || ''))
+        // the line it was recorded against first, then its siblings
+        .sort((a, b) => Number(b === line.lineIndex) - Number(a === line.lineIndex));
+      for (const i of same) {
+        const used = Math.min(n, left[i]);
+        left[i] -= used;
+        n -= used;
+      }
+    }
+  }
+  return left;
+}
+
+/**
+ * The money to hand back: the lines' share of what the customer actually PAID,
+ * so a discount (or an extra amount) on the invoice is shared by its pieces.
+ *
+ * Computed on the running total of everything returned so far and then the
+ * earlier refunds are taken off, so returning an invoice piece by piece gives
+ * back exactly its total, never an agora more.
+ *
+ * @param {object} sale
+ * @param {object[]} prior
+ * @param {Array<{qty:number, price:number}>} lines
+ * @returns {number}
+ */
+export function refundAmount(sale, prior, lines) {
+  const gross = (ls) =>
+    (ls || []).reduce((m, l) => m + BigInt(Math.max(0, Math.round(Number(l.qty) || 0))) * toMicro(nonNeg(l.price)), 0n);
+  const all = gross(sale.items);
+  if (all <= 0n) return 0;
+  let back = gross(lines);
+  for (const r of prior || []) back += gross(r.items);
+  if (back > all) back = all;
+  const paid = microToAgorot(toMicro(nonNeg(sale.total)));
+  const due = (paid * back * 2n + all) / (all * 2n); // half up, whole agorot
+  const already = (prior || []).reduce((m, r) => m + microToAgorot(toMicro(nonNeg(r.totalRefunded))), 0n);
+  return due > already ? Number(due - already) / 100 : 0;
+}
+
+/** The refund records of one sale. */
+export const listRefundsOf = (saleId) =>
+  listRefunds().then((rows) => rows.filter((r) => r.originalSaleId === saleId));
 
 export const deleteSale = (id) => del(STORES.sales, id);
 

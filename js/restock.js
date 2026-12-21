@@ -16,7 +16,7 @@ import { icon } from './icons.js';
 import { el, fromHTML, clear, numInt, moneyHTML, isoDate, sum } from './utils.js';
 import { openSheet, emptyState, toast, celebrate } from './components.js';
 import {
-  listSuppliers, saveSupplier, restockProduct, listProducts, stockOf,
+  listSuppliers, saveSupplier, restockProduct, listProducts, stockOf, getSettings,
 } from './db.js';
 
 /** The rows the sheet edits: one per existing variant, or a single blank one. */
@@ -43,8 +43,7 @@ const money = (n) => moneyHTML(n, 'ILS');
 
 /** Available sizes/colors from settings + product's existing variants for dropdown. */
 async function getSizeColorOptions(product) {
-  const { listSettings } = await import('./db.js');
-  const settings = await listSettings();
+  const settings = await getSettings();
   const existingSizes = (product.variants || []).map((v) => v.size).filter(Boolean);
   const existingColors = (product.variants || []).map((v) => v.color).filter(Boolean);
   return {
@@ -128,8 +127,8 @@ export function openRestockSheet(product, { onDone } = {}) {
         },
       });
 
-      const removeBtn = rows.length > 1
-        ? el('button.icon-btn', { type: 'button', 'aria-label': 'حذف هذا السطر', onClick: () => { rows.splice(i, 1); paintVariants(); } }, fromHTML(icon('x')))
+      const removeBtn = r.isNew
+        ? el('button.icon-btn', { type: 'button', 'aria-label': 'حذف هذا السطر', onClick: () => { rows.splice(i, 1); paintVariants(); paintTotal(); } }, fromHTML(icon('x')))
         : null;
 
       variantHost.appendChild(
@@ -142,12 +141,13 @@ export function openRestockSheet(product, { onDone } = {}) {
             el(
               'div.restock__rowname',
               {},
-              sizeSelect,
-              colorSelect,
-              removeBtn,
-              !r.size && !r.color && !r.isNew ? el('span', { text: 'بدون مقاس أو لون' }) : null
+              // A size already on the shelf is a fixed name to type a count next
+              // to. Only a new row asks which size and colour it is.
+              r.isNew ? sizeSelect : null,
+              r.isNew ? colorSelect : null,
+              r.isNew ? removeBtn : el('b', { text: r.size || r.color ? label(r.size, r.color) : 'الكمية' })
             ),
-            el('div.restock__rowmeta', { text: `المتاح حالياً: ${r.current}` })
+            el('div.restock__rowmeta', { text: r.isNew ? 'جديد' : `عندك هلأ: ${r.current}` })
           ),
           qtyInput
         )
@@ -156,7 +156,7 @@ export function openRestockSheet(product, { onDone } = {}) {
 
     // Add new variant button
     variantHost.appendChild(
-      el('button.btn.btn--sm.btn--soft.btn--icon', {
+      el('button.btn.btn--sm.btn--soft.btn--block', {
         type: 'button',
         onClick: async () => {
           rows.push({ size: '', color: '', current: 0, qty: 0, isNew: true });
@@ -247,7 +247,7 @@ export function openRestockSheet(product, { onDone } = {}) {
       el(
         'div.restock__totalline',
         {},
-        el('span', { text: `${numInt(u)} قطعة × ${money(state.unitCost)}` }),
+        el('span', { html: `${numInt(u)} قطعة × ${money(state.unitCost)}` }),
         el('b', { html: money(total) })
       )
     );
@@ -278,7 +278,7 @@ export function openRestockSheet(product, { onDone } = {}) {
     el(
       'div.field',
       {},
-      el('label.field__label', { text: 'المقاس / اللون المطلوب تجديده' }),
+      el('label.field__label', { text: 'كم قطعة وصلت؟' }),
       variantHost
     ),
 
@@ -288,7 +288,7 @@ export function openRestockSheet(product, { onDone } = {}) {
       el(
         'div.field',
         {},
-        el('label.field__label', { text: 'سعر شراء القطعة' }),
+        el('label.field__label', { text: 'بكم اشتريت القطعة؟' }),
         el('input.input.input--money', {
           type: 'number',
           min: '0',
@@ -349,7 +349,7 @@ export function openRestockSheet(product, { onDone } = {}) {
     totalHost,
     el('p.tiny.muted', {
       style: 'margin-top:10px',
-      text: 'خصم قيمة الطلب من رصيد المتجر. تسجيل فاتورة المورد من شاشة الموردين لا يغيّر المخزون.',
+      text: 'القطع بتنزاد على المخزن، وثمنها بينخصم من رصيد المتجر.',
     })
   );
 
@@ -382,6 +382,10 @@ export function openRestockSheet(product, { onDone } = {}) {
     const lines = rows.filter((r) => r.qty > 0).map((r) => ({ size: r.size, color: r.color, qty: r.qty }));
     if (!lines.length) {
       toast('اكتب الكمية أولاً', 'warn');
+      return;
+    }
+    if (rows.some((r) => r.isNew && r.qty > 0 && !r.size && !r.color)) {
+      toast('اختار المقاس أو اللون للسطر الجديد', 'warn');
       return;
     }
 

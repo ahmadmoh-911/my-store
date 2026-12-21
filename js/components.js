@@ -3,7 +3,7 @@
  * the success celebration and empty/loading states.
  */
 import { icon } from './icons.js';
-import { el, fromHTML, clear, escapeHTML, wait, fmtDate, fmtTime, numInt, moneyHTML } from './utils.js';
+import { el, fromHTML, clear, escapeHTML, wait, fmtDate, fmtTime, numInt, money, moneyHTML } from './utils.js';
 
 /* ------------------------------------------------------------------ *
  * Toasts
@@ -224,6 +224,8 @@ export function openSheet({ title, body, foot, onClose }) {
  * ------------------------------------------------------------------ */
 
 /**
+ * `message` is plain text, or an element when the question needs its own layout.
+ *
  * @returns {Promise<boolean>}
  */
 export function confirmDialog({
@@ -252,7 +254,9 @@ export function confirmDialog({
         },
         fromHTML(icon(danger ? 'alert' : 'helpCircle'))
       ),
-      el('p', { html: escapeHTML(message), style: 'font-size:14.5px;color:var(--ink-2);line-height:1.65' })
+      message?.nodeType
+        ? message
+        : el('p', { html: escapeHTML(message), style: 'font-size:14.5px;color:var(--ink-2);line-height:1.65;white-space:pre-line' })
     );
 
     const m = openModal({
@@ -540,10 +544,14 @@ const SALE_PAYMENTS = {
  * a caller appended `fmtTime()`. Every field gets its own row here, and the
  * payment method is shown at all, so the row can be scanned instead of decoded.
  *
+ * `refunds` are this sale's return records: the row then says what came back.
+ *
  * `onOpen` is optional: without it the row is still fully readable, it is just
  * not a button.
  */
-export function saleRow(sale, currency, onOpen) {
+export function saleRow(sale, currency, onOpen, refunds = []) {
+  const back = refunds.reduce((t, r) => t + (Number(r.totalRefunded) || 0), 0);
+  const backQty = refunds.reduce((t, r) => t + (r.items || []).reduce((n, l) => n + (Number(l.qty) || 0), 0), 0);
   const items = sale.items || [];
   const units = items.reduce((t, it) => t + (Number(it.qty) || 0), 0);
   const pay = SALE_PAYMENTS[sale.paymentMethod] || SALE_PAYMENTS.cash;
@@ -574,7 +582,10 @@ export function saleRow(sale, currency, onOpen) {
       {},
       el('span', { text: `${items.length} صنف` }),
       el('span.inv-card__sep', { text: '·' }),
-      el('span', { text: `${numInt(units)} قطعة` })
+      el('span', { text: `${numInt(units)} قطعة` }),
+      refunds.length
+        ? el('span.badge.badge--low', { text: backQty >= units ? 'مرتجعة' : `رجع منها ${money(back, currency)}` })
+        : null
     ),
 
     /* line 3 — how it was paid */

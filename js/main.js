@@ -431,6 +431,40 @@ const SPLASH_MIN_MS = 2500;
  * Performs the licence entitlement check on startup.
  * Returns the entitlement object so the app can react if needed.
  */
+const LICENCE_RECHECK_MS = 30 * 60 * 1000;
+
+/**
+ * Keeps an app that stays open in step with the licence: a suspension stops the
+ * shop within half an hour, and lifting it brings the shop back, without anyone
+ * restarting anything. Being offline, or the server being down, changes nothing.
+ */
+function watchLicence() {
+  let last = Date.now();
+  let running = false;
+  const check = async () => {
+    if (running || !navigator.onLine || document.visibilityState !== 'visible') return;
+    if (Date.now() - last < LICENCE_RECHECK_MS) return;
+    running = true;
+    last = Date.now();
+    try {
+      const before = await getEntitlement();
+      if (!before.license) return;
+      const { entitlement } = await verifyAndUpdate();
+      if (before.canSell && !entitlement.canSell) {
+        toast(await getEntitlementMessage(), 'err', 8000);
+      } else if (!before.canSell && entitlement.canSell) {
+        toast('رجع الترخيص شغال، فيك تبيع.', 'ok', 5000);
+      }
+    } catch (err) {
+      console.warn('[licence] re-check failed', err);
+    } finally {
+      running = false;
+    }
+  };
+  setInterval(check, 60 * 1000);
+  document.addEventListener('visibilitychange', check);
+}
+
 async function checkEntitlementOnStartup() {
   try {
     const entitlement = await getEntitlement();
@@ -627,6 +661,7 @@ async function boot() {
   const interimLocked = isInterim() ? !refreshInterimGate().active : false;
 
   if (!isInterim()) {
+    watchLicence();
     // Check licence entitlement early (non-blocking for UI, but logged)
     // The result is used by checkout.js for enforcement.
     //

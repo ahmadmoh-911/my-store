@@ -555,10 +555,10 @@ test('needsOnlineVerification returns true for states needing verification', asy
     setTrustedTime(farFuture);
     assert.equal(await needsOnlineVerification(), true);
 
-    // Suspended license - doesn't need verification, it's suspended
+    // Suspended licence: asks again, so lifting the suspension reaches the shop
     await writeLicenseRecord(baseLicenseRecord({ status: 'suspended' }));
     setTrustedTime(Date.now());
-    assert.equal(await needsOnlineVerification(), false);
+    assert.equal(await needsOnlineVerification(), true);
   } finally {
     teardownFakeDB();
   }

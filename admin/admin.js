@@ -184,7 +184,11 @@ function toast(message, kind = 'info') {
  * @param {(Node|string)[]} content
  * @param {(Node|null)[]} [footer]
  */
-function openModal(title, content, footer = []) {
+/** Set while a dialog shows something that cannot be shown again. */
+let modalSticky = false;
+
+function openModal(title, content, footer = [], { sticky = false } = {}) {
+  modalSticky = sticky;
   modalTitle.textContent = title;
   modalBody.replaceChildren(...content.flat());
   const actions = el('div', { class: 'btn-group' }, footer);
@@ -200,10 +204,10 @@ function closeModal() {
 document.getElementById('modalClose').addEventListener('click', closeModal);
 modalOverlay.addEventListener('click', (event) => {
   // Clicking the backdrop closes; clicking the dialog does not.
-  if (event.target === modalOverlay) closeModal();
+  if (event.target === modalOverlay && !modalSticky) closeModal();
 });
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && modalOverlay.style.display === 'flex') closeModal();
+  if (event.key === 'Escape' && !modalSticky && modalOverlay.style.display === 'flex') closeModal();
 });
 
 /* ==================================================================== *
@@ -220,6 +224,8 @@ document.addEventListener('keydown', (event) => {
 const state = {
   /** The authorised operator, or null before the probe succeeds. */
   admin: null,
+  /** The customer request a licence is being created for, if any. */
+  createFor: null,
   licenses: [],
   total: 0,
   limit: 25,
@@ -626,7 +632,34 @@ async function renderLicenseList() {
  * View: create a licence
  * ==================================================================== */
 
+/**
+ * A contact the customer typed, as something to tap. Local mobile numbers get
+ * their country code for WhatsApp: 056/059 are Palestinian, other 05x Israeli.
+ */
+function contactLinks(contact, message = '') {
+  const raw = String(contact || '').trim();
+  if (!raw) return el('span', { text: '—' });
+  if (/^\S+@\S+\.\S+$/.test(raw)) return el('a', { href: `mailto:${raw}`, text: raw });
+  let digits = raw.replace(/[^\d+]/g, '');
+  if (digits.replace(/\D/g, '').length < 7) return el('span', { text: raw });
+  if (/^0[5]\d{8}$/.test(digits)) digits = (/^05[69]/.test(digits) ? '970' : '972') + digits.slice(1);
+  const wa = digits.replace(/^\+|^00/, '');
+  return el('span', {}, [
+    el('a', { href: `tel:${raw.replace(/[^\d+]/g, '')}`, dir: 'ltr', text: raw }),
+    ' · ',
+    el('a', {
+      href: `https://wa.me/${wa}${message ? `?text=${encodeURIComponent(message)}` : ''}`,
+      target: '_blank',
+      rel: 'noopener',
+      text: message ? 'إرسال الكود واتساب' : 'واتساب',
+    }),
+  ]);
+}
+
 function renderCreate() {
+  // Coming from a customer's request: the licence is made for that request.
+  const request = state.createFor;
+  state.createFor = null;
   setPage('إنشاء ترخيص', 'يُظهر كود التفعيل مرة واحدة فقط');
 
   const expiry = el('input', {
@@ -635,18 +668,22 @@ function renderCreate() {
     max: '36500',
     value: '365',
     id: 'expiresInDays',
-    required: '',
   });
   const note = el('textarea', { rows: '2', id: 'note', placeholder: 'مثلاً: محل النور، أبو أحمد، دفع نقداً' });
+
+  if (request) note.value = [request.storeName, request.requesterName].filter(Boolean).join('، ');
 
   const submit = el('button', { class: 'btn btn-primary', type: 'submit', text: 'إنشاء الترخيص' });
 
   const form = el('form', { class: 'card' }, [
+    request ? div('callout', `هذا الترخيص لطلب «${request.storeName}». بعد الإنشاء بينربط بالطلب وبيصير الطلب مكتمل.`) : null,
     el('div', { class: 'form-row' }, [
       el('div', { class: 'form-group' }, [
         el('label', { for: 'expiresInDays', text: 'مدة الصلاحية بالأيام' }),
         expiry,
-        el('div', { class: 'field-hint', text: 'اترك الحقل فارغاً لترخيص دائم.' }),
+        el('div', { class: 'btn-group' }, [[30, 'شهر'], [180, '6 شهور'], [365, 'سنة'], ['', 'دائم']].map(([days, label]) =>
+          el('button', { class: 'btn btn-secondary', type: 'button', text: label, onclick: () => { expiry.value = String(days); } }))),
+        el('div', { class: 'field-hint', text: 'الحقل الفارغ يعني ترخيص دائم.' }),
       ]),
       el('div', { class: 'form-group' }, [
         el('label', { for: 'note', text: 'اسم المحل أو العميل' }),
@@ -668,7 +705,14 @@ function renderCreate() {
           note: note.value.trim() === '' ? null : note.value,
         },
       });
-      revealCode(result);
+      if (request) {
+        // The code must be shown whatever happens here: it exists only once.
+        await api(`/api/activation-requests/${encodeURIComponent(request.id)}/status`, {
+          method: 'POST',
+          body: { status: 'completed', linkedLicenseId: result.license.id },
+        }).catch((err) => toast(describe(err, 'انعمل الترخيص، بس ما انربط بالطلب'), 'error'));
+      }
+      revealCode(result, request);
     } catch (err) {
       toast(describe(err, 'تعذّر إنشاء الترخيص'), 'error');
     } finally {
@@ -830,7 +874,7 @@ async function renderRequestDetail(id) {
     ['الحالة', statusBadgeRequest(request.status)],
     ['اسم المتجر', el('span', { text: request.storeName })],
     ['اسم طالب الطلب', el('span', { text: request.requesterName })],
-    ['وسيلة التواصل', el('span', { text: request.contact || '—' })],
+    ['وسيلة التواصل', contactLinks(request.contact)],
     ['إصدار التطبيق', el('span', { text: request.appVersion || '—' })],
     ['المنصة', el('span', { text: request.platform || '—' })],
     ['معرّف التثبيت', el('span', { class: 'mono', text: request.installId || '—' })],
@@ -854,6 +898,9 @@ async function renderRequestDetail(id) {
 
   const noteInput = el('textarea', { rows: '3', placeholder: 'ملاحظة داخلية (لا تظهر للعميل)' });
   const licenseIdInput = el('input', { type: 'text', placeholder: 'معرّف الترخيص المرتبط (اختياري)' });
+  // Saving writes all three, so what is already there has to be in the boxes.
+  noteInput.value = request.adminNote || '';
+  licenseIdInput.value = request.linkedLicenseId || '';
 
   const saveBtn = el('button', { class: 'btn btn-primary', type: 'button', text: 'حفظ التغييرات' });
   saveBtn.addEventListener('click', async () => {
@@ -881,6 +928,17 @@ async function renderRequestDetail(id) {
       el('dl', { class: 'detail-list' }, fields.map(([label, value]) =>
         el('div', { class: 'detail-item' }, [el('dt', { text: label }), el('dd', {}, [value])]),
       )),
+      el('div', { class: 'btn-group', style: 'margin-top:16px' }, [
+        request.linkedLicenseId
+          ? el('button', {
+              class: 'btn btn-secondary', type: 'button', text: 'فتح الترخيص المرتبط',
+              onclick: () => { window.location.hash = `#/licenses/${encodeURIComponent(request.linkedLicenseId)}`; },
+            })
+          : el('button', {
+              class: 'btn btn-primary', type: 'button', text: 'إنشاء ترخيص لهذا الطلب',
+              onclick: () => { state.createFor = request; window.location.hash = '#/create'; },
+            }),
+      ]),
       el('div', { class: 'card', style: 'margin-top:20px' }, [
         el('h2', { class: 'card-title', text: 'تعديل الحالة' }),
         el('div', { class: 'form-row' }, [
@@ -918,7 +976,7 @@ async function renderRequestDetail(id) {
  * accidentally display. There is nothing to be careful about later because
  * there is no later: the server keeps only a hash.
  */
-function revealCode({ license, code }) {
+function revealCode({ license, code }, request = null) {
   const confirmed = el('button', { class: 'btn btn-primary', type: 'button', text: 'حفظت الكود' });
   confirmed.addEventListener('click', () => {
     closeModal();
@@ -944,12 +1002,16 @@ function revealCode({ license, code }) {
           'إلا مشفّراً. أرسله للعميل قبل إغلاق هذه النافذة.',
       ),
       el('div', { class: 'code-reveal' }, [el('code', { text: code })]),
+      request && request.contact
+        ? el('p', {}, ['العميل: ', contactLinks(request.contact, `كود تفعيل ستور هاب: ${code}\nافتح التطبيق، سجّل الدخول بحساب Google، والصق الكود.`)])
+        : null,
       el('dl', { class: 'detail-list' }, [
         el('div', { class: 'detail-item' }, [el('dt', { text: 'المعرّف' }), el('dd', { class: 'mono', text: license.id })]),
         el('div', { class: 'detail-item' }, [el('dt', { text: 'ينتهي في' }), el('dd', { text: formatDate(license.expiresAt) })]),
       ]),
     ],
     [copy, confirmed],
+    { sticky: true },
   );
   copy.focus();
 }
@@ -1222,7 +1284,7 @@ function confirmStatusAction(license, action) {
       el('div', { class: `callout ${action === 'revoke' ? 'danger' : 'warning'}`, text: warnings[action] }),
       el('div', { class: 'form-group' }, [el('label', { text: 'السبب' }), reason]),
     ],
-    [actionButton('إلغاء', 'btn-secondary', closeModal), confirm],
+    [actionButton('رجوع', 'btn-secondary', closeModal), confirm],
   );
 }
 

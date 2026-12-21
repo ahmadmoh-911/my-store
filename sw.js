@@ -108,6 +108,7 @@ const PRECACHE = [
   './js/lot-pricing.js',
   './js/lot-picker.js',
   './js/invoice-sheet.js',
+  './js/refund-sheet.js',
   './js/restock.js',
   './vendor/html5-qrcode.min.js',
   './js/screens/dashboard.js',

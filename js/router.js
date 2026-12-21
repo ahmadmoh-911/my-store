@@ -10,6 +10,8 @@
  */
 import { icon, logoImg } from './icons.js';
 import { clear, escapeHTML } from './utils.js';
+import { closeTopOverlay } from './components.js';
+import { isPanelOpen, setPanelOpen } from './cart-store.js';
 
 import dashboardScreen from './screens/dashboard.js';
 import productsScreen from './screens/products.js';
@@ -117,7 +119,11 @@ export function navigate(path, { replace = false } = {}) {
     render();
     return;
   }
-  if (replace) location.replace(target);
+  if (replace) {
+    // a replaced entry keeps its number: it is the same step in the history
+    entry -= 1;
+    location.replace(target);
+  }
   else location.hash = target;
 }
 
@@ -287,11 +293,108 @@ export function refresh() {
  * Boot
  * ------------------------------------------------------------------ */
 
+/* --- the phone's Back button -------------------------------------------
+ *
+ * On a phone Back means "close what is on top". A sheet or the cart is not a
+ * page, so the browser used to leave the whole screen behind it instead, and a
+ * half-filled form went with it. Every history entry is numbered here: when a
+ * lower number comes up the owner pressed Back, and if something was open (or
+ * the form has unsaved work) the browser is sent forward again to where it was.
+ * ------------------------------------------------------------------------ */
+
+let entry = 0;          // number of the history entry on screen
+let ignoreNext = false; // the next change is our own step back to the screen
+let leaveGuard = null;
+
+/**
+ * Asks before the current screen is left. `fn` resolves true to let go.
+ * It is dropped as soon as another screen is shown; pass null to drop it early,
+ * for instance once the form is saved.
+ */
+export function setLeaveGuard(fn) {
+  leaveGuard = fn;
+}
+
+function stamp(i) {
+  entry = i;
+  try {
+    history.replaceState({ i }, '');
+  } catch {
+    /* Back then simply behaves as the browser's own */
+  }
+}
+
+/** Closes the top sheet, dialog or cart panel. False when nothing was open. */
+function closeWhatIsOpen() {
+  if (closeTopOverlay()) return true;
+  if (isPanelOpen()) {
+    setPanelOpen(false);
+    return true;
+  }
+  return false;
+}
+
+async function onHashChange() {
+  if (ignoreNext) {
+    ignoreNext = false;
+    return;
+  }
+  const i = history.state?.i;
+  const known = Number.isInteger(i);
+  const back = known && i < entry;
+  const undo = () => {
+    ignoreNext = true;
+    history.go(known ? entry - i : -1);
+  };
+
+  if (back && closeWhatIsOpen()) {
+    undo();
+    return;
+  }
+  if (leaveGuard && currentRoute && getPath() !== currentRoute.path) {
+    const target = getPath();
+    const guard = leaveGuard;
+    undo();
+    if (await guard()) {
+      leaveGuard = null;
+      navigate(target);
+    }
+    return;
+  }
+  leaveGuard = null;
+  stamp(known ? i : entry + 1);
+  render();
+}
+
+/** Back onto the entry before the first screen: same address, so no hashchange. */
+function onPopState() {
+  const i = history.state?.i;
+  if (!Number.isInteger(i) || i >= entry || getPath() !== currentRoute?.path) return;
+  if (closeWhatIsOpen()) {
+    history.go(entry - i);
+    return;
+  }
+  entry = i;
+  history.back();
+}
+
 export function startRouter() {
   if (!location.hash || location.hash === '#' || location.hash === '#/') {
     history.replaceState(null, '', '#/dashboard');
   }
-  window.addEventListener('hashchange', render);
+  if (Number.isInteger(history.state?.i)) {
+    entry = history.state.i; // a reload: the numbering is still there
+  } else {
+    stamp(0);
+    try {
+      history.pushState({ i: 1 }, '');
+      entry = 1;
+    } catch {
+      /* no spare entry: Back on the first screen leaves the app */
+    }
+  }
+  window.addEventListener('hashchange', onHashChange);
+  window.addEventListener('popstate', onPopState);
   return render();
 }
 

@@ -14,7 +14,7 @@ import {
 import { listProducts, listSales, listPurchases, listRefunds, storeLedger, getSettings } from '../db.js';
 import {
   salesBetween, netRevenue, netProfit, orderCount, profit, avgBasket, unitsSold, discountGiven,
-  bestSellers, categoryTotals, paymentBreakdown, refundsTotal,
+  bestSellers, categoryTotals, paymentBreakdown, refundsTotal, groupRefunds,
 } from '../analytics.js';
 import { barChart, doughnutChart, destroyCharts } from '../charts.js';
 import { pageHead, emptyState, sectionTitle, toast, saleRow } from '../components.js';
@@ -235,6 +235,7 @@ async function paint(screenRoot) {
   // through db.updateSale / db.refundSale exactly as before.
   const history = sales.slice().sort((a, b) => String(b.timestamp).localeCompare(String(a.timestamp)));
   const HISTORY_PAGE = 25;
+  const refundsBySale = groupRefunds(allRefunds);
 
   const repaint = () => {
     const r = document.getElementById('screen-reports');
@@ -265,7 +266,7 @@ async function paint(screenRoot) {
     );
   } else {
     const historyList = el('div.inv-list');
-    for (const s of history.slice(0, HISTORY_PAGE)) historyList.appendChild(invoiceRow(s, cur, repaint));
+    for (const s of history.slice(0, HISTORY_PAGE)) historyList.appendChild(invoiceRow(s, cur, repaint, refundsBySale.get(s.id)));
     historyCard.appendChild(historyList);
 
     if (history.length > HISTORY_PAGE) {
@@ -277,7 +278,7 @@ async function paint(screenRoot) {
           onClick: (e) => {
             shown = Math.min(shown + HISTORY_PAGE, history.length);
             clear(historyList);
-            for (const s of history.slice(0, shown)) historyList.appendChild(invoiceRow(s, cur, repaint));
+            for (const s of history.slice(0, shown)) historyList.appendChild(invoiceRow(s, cur, repaint, refundsBySale.get(s.id)));
             if (shown >= history.length) e.currentTarget.remove();
             else e.currentTarget.textContent = `عرض المزيد (${history.length - shown} فاتورة)`;
           },
@@ -467,8 +468,8 @@ async function paint(screenRoot) {
  * The previous row also printed the clock twice: `fmtDate(ts, true)` already
  * ends in the time, and `fmtTime(ts)` was appended after a "·".
  */
-function invoiceRow(sale, cur, refresh) {
-  return saleRow(sale, cur, (s) => openInvoiceSheet(s, { onChanged: refresh, onRefund: refresh }));
+function invoiceRow(sale, cur, refresh, refunds = []) {
+  return saleRow(sale, cur, (s) => openInvoiceSheet(s, { onChanged: refresh, onRefund: refresh }), refunds);
 }
 
 /* ------------------------------------------------------------------ *
@@ -512,13 +513,14 @@ function storeBalanceCard(ledger, cur) {
       el('div', { style: 'min-width:0' },
         el('div.balance-card__label', { text: 'الرصيد العام للمتجر' }),
         el('div.balance-card__value', { html: moneyHTML(ledger.balance, cur) }),
-        el('div.balance-card__note', { text: 'المال الموجود فعلياً في المتجر — مستقل تماماً عن إجمالي المبيعات' })
+        el('div.balance-card__note', { text: 'محسوب من كل العمليات المسجّلة بالبرنامج. الدفعات للموردين ما بتدخل بالحساب.' })
       )
     ),
     el('div.balance-card__rows', {},
       line('الرصيد الافتتاحي', ledger.opening, ledger.opening > 0 ? '+' : ''),
       line('إجمالي المبيعات (كل الفواتير)', ledger.salesTotal, '+'),
-      line('مشتريات تجديد الكمية', ledger.purchasesTotal, '−')
+      line('مشتريات تجديد الكمية', ledger.purchasesTotal, '−'),
+      ledger.refundsTotal > 0 ? line('مرتجعات الزباين', ledger.refundsTotal, '−') : null
     ),
     ledgerTrace(ledger, cur),
     el('button.balance-card__more', { type: 'button', onClick: () => navigate('settings') },
