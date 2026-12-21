@@ -394,7 +394,9 @@ async function boot(host) {
       await fn();
     } catch (err) {
       console.error(err);
-      toast(err?.message || 'تعذّر إتمام العملية', 'err');
+      // Say what Google said when it is something the owner can act on.
+      const apiOff = err?.status === 403 && /has not been used|is disabled/i.test(String(err?.detail || ''));
+      toast(apiOff ? 'Google Drive غير مفعّل على حساب التطبيق. تواصل مع الدعم.' : err?.message || 'تعذّر إتمام العملية', 'err', 5000);
     } finally {
       await refreshLicence();
     }
@@ -563,10 +565,13 @@ async function boot(host) {
     }
     try {
       drive = await getDriveStatus();
-    } catch {
-      // Treated as "cannot tell" rather than "not connected": an unreachable
-      // backend must not offer a button that will only fail.
-      drive = { connected: false, configured: false, scope: null, folderName: BACKUP_FOLDER_NAME, enabled: true, unknown: true };
+    } catch (err) {
+      // Signed out is its own state: Drive belongs to the Google account, so
+      // the owner signs in first. Anything else is "cannot tell" rather than
+      // "not connected": an unreachable backend must not offer a button that
+      // will only fail.
+      const signedOut = err?.code === 'INVALID_SESSION' || err?.code === 'UNAUTHENTICATED';
+      drive = { connected: false, configured: false, scope: null, folderName: BACKUP_FOLDER_NAME, enabled: true, unknown: !signedOut, signedOut };
     }
     paintDrive();
   }
@@ -583,8 +588,35 @@ async function boot(host) {
     clear(driveStatusLine);
     clear(driveActions);
 
+    if (drive?.signedOut) {
+      driveStatusLine.appendChild(el('p.tiny.muted', { style: 'margin-bottom:10px', text: 'سجّل دخول بحساب جوجل أولاً، بعدها اربط Drive.' }));
+      driveActions.appendChild(
+        el(
+          'button.btn.btn--primary',
+          {
+            type: 'button',
+            onClick: async (e) => {
+              const btn = e.currentTarget;
+              btn.disabled = true;
+              try {
+                const { startGoogleAuth } = await import('../auth-client.js');
+                const { authUrl } = await startGoogleAuth();
+                window.location.href = authUrl;
+              } catch (err) {
+                btn.disabled = false;
+                toast(err.message || 'تعذّر بدء تسجيل الدخول', 'warn');
+              }
+            },
+          },
+          fromHTML(icon('user')),
+          el('span', { text: 'تسجيل الدخول بجوجل' })
+        )
+      );
+      return;
+    }
+
     if (drive?.unknown) {
-      driveStatusLine.appendChild(el('p.tiny.muted', { text: 'غير متاح الآن (بدون إنترنت)' }));
+      driveStatusLine.appendChild(el('p.tiny.muted', { text: navigator.onLine ? 'تعذّر الوصول للخادم، جرّب بعد شوي' : 'غير متاح الآن (بدون إنترنت)' }));
       return;
     }
 
@@ -659,7 +691,9 @@ async function boot(host) {
       await fn();
     } catch (err) {
       console.error(err);
-      toast(err?.message || 'تعذّر إتمام العملية', 'err');
+      // Say what Google said when it is something the owner can act on.
+      const apiOff = err?.status === 403 && /has not been used|is disabled/i.test(String(err?.detail || ''));
+      toast(apiOff ? 'Google Drive غير مفعّل على حساب التطبيق. تواصل مع الدعم.' : err?.message || 'تعذّر إتمام العملية', 'err', 5000);
     } finally {
       await refreshDrive();
       if (btn) btn.disabled = false;

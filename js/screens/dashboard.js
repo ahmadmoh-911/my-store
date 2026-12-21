@@ -2,9 +2,8 @@
  * Dashboard — the landing screen (the "جمرة+" design).
  *
  * Top to bottom: the day's takings on a tailor's measuring tape that unrolls
- * toward the daily target, the day's pulse by hour beside the week's best
- * sellers, three small figures, the stock line, quick actions, the sales trend
- * and the day's invoices. Every block opens the thing it describes.
+ * toward the daily target, four quick actions, a line when stock runs low,
+ * and the day's invoices. Trends and breakdowns live in Reports.
  */
 import { icon } from '../icons.js';
 import { el, fromHTML, clear, countUp, num, numInt, moneyHTML, fmtDate, fmtDayName, addDays, startOfDay } from '../utils.js';
@@ -13,14 +12,12 @@ import {
   loadAll, salesOn, salesBetween, revenue, orderCount, avgBasket, profit,
   pctChange, dailySeries, hourlySeries, lowStockProducts, bestSellers,
 } from '../analytics.js';
-import { lineChart, destroyCharts } from '../charts.js';
+import { destroyCharts } from '../charts.js';
 import { emptyState, openSheet, toast, saleRow } from '../components.js';
 import { openInvoiceSheet } from '../invoice-sheet.js';
 import { openRestockPicker } from '../restock.js';
 import { navigate } from '../router.js';
 import { isInterim } from '../build-config.js';
-
-let trendWindow = 7; // days shown in the trend chart (7 / 30, or 1 for today)
 
 /**
  * The day the numbers describe. Defaults to today, and the arrows walk it
@@ -39,58 +36,13 @@ export function render() {
 
   const root = el('div.screen.dash', { id: 'screen-dashboard' });
 
-  const body = el(
-    'div',
-    {},
-    el(
-      'div.card.chart-card',
-      {},
-      el(
-        'div.card-head',
-        {},
-        el('h3', { text: 'مسار المبيعات' }),
-        el(
-          'div.seg',
-          { id: 'trend-seg' },
-          ...[
-            [1, 'اليوم'],
-            [7, 'الأسبوع'],
-            [30, 'الشهر'],
-          ].map(([v, label]) =>
-            el('button', {
-              type: 'button',
-              text: label,
-              class: v === trendWindow ? 'is-active' : '',
-              onClick: () => switchTrend(v),
-              dataset: { win: String(v) },
-            })
-          )
-        )
-      ),
-      el(
-        'div',
-        { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px' },
-        el('span.rate-line', { id: 'trend-total', html: '…' }),
-        el('span.tiny.muted', { id: 'trend-range', text: '' })
-      ),
-      el('div.chart-box', {}, el('canvas', { id: 'trend-chart' })),
-      el(
-        'div.chart-foot',
-        {},
-        el('span', { id: 'trend-note', text: '' }),
-        el('button.card-head__action', { type: 'button', text: 'التقرير الكامل', onClick: () => navigate('reports') })
-      )
-    ),
-    el('div.card', { id: 'dash-invoices', style: 'margin-top:14px' })
-  );
-
+  // Light on purpose: the day's takings, what to do next, and the day's
+  // invoices. Trends and breakdowns live in Reports.
   root.appendChild(el('div', { id: 'dash-backup-nag' }));
   root.appendChild(el('section', { id: 'dash-hero', class: 'tape-card skeleton', style: 'height:230px' }));
-  root.appendChild(el('div.dash-pair', { id: 'dash-pair' }));
-  root.appendChild(el('div.dash-mini', { id: 'dash-mini' }));
-  root.appendChild(el('div', { id: 'dash-stock' }));
   root.appendChild(el('div', { id: 'dash-quick', class: 'dash-quick' }));
-  root.appendChild(body);
+  root.appendChild(el('div', { id: 'dash-stock' }));
+  root.appendChild(el('div.card', { id: 'dash-invoices' }));
 
   boot(root);
   paintBackupNag(root);
@@ -178,14 +130,9 @@ async function boot(root) {
     if (r && r.isConnected) boot(r);
   };
   renderHero(root, sales, settings, refresh);
-  renderPair(root, sales, products, settings);
-  renderMini(root, sales, settings, refresh);
-  renderStock(root, products, settings);
   renderQuick(root);
+  renderStock(root, products, settings);
   renderDayInvoices(root, sales, settings);
-
-  destroyCharts();
-  drawTrend(root, sales, cur);
 }
 
 function setDay(delta, toToday = false) {
@@ -341,95 +288,6 @@ function renderHero(root, sales, settings, refresh) {
   );
 }
 
-/* --- the day's pulse + the week's best sellers ------------------------ */
-function renderPair(root, sales, products, settings) {
-  const host = root.querySelector('#dash-pair');
-  clear(host);
-
-  // pulse: what sold in each hour of the open day, 9 am to 10 pm
-  const key = startOfDay(viewDate).getTime();
-  const hours = new Array(24).fill(0);
-  for (const s of sales) {
-    const t = new Date(s.timestamp);
-    if (startOfDay(t).getTime() === key) hours[t.getHours()] += Number(s.total) || 0;
-  }
-  const first = Math.min(9, ...hours.map((v, i) => (v ? i : 24)));
-  const last = Math.max(20, ...hours.map((v, i) => (v ? i : 0)));
-  const shown = hours.slice(first, last + 1);
-  const max = Math.max(...shown, 0);
-  const peakAt = max ? first + shown.indexOf(max) : -1;
-  const hourLabel = (hh) => `${hh % 12 || 12}${hh < 12 ? 'ص' : 'م'}`;
-
-  const bars = el('div.pulse__bars', { role: 'img', 'aria-label': max ? `ذروة البيع الساعة ${hourLabel(peakAt)}` : 'لا مبيعات بعد' });
-  shown.forEach((v, i) => {
-    const hgt = max ? Math.max(8, Math.round((v / max) * 100)) : 8;
-    bars.appendChild(el(`span${first + i === peakAt ? '.is-peak' : ''}`, { style: `--h:${hgt}%;animation-delay:${i * 35}ms`, title: `${hourLabel(first + i)}: ${numInt(v)}` }));
-  });
-
-  host.appendChild(
-    el(
-      'section.card.pulse',
-      {},
-      el('div.pulse__head', {}, el('h3', { text: 'نبض اليوم' }), max ? el('span', { text: `الذروة ${hourLabel(peakAt)}` }) : null),
-      bars,
-      el('div.pulse__axis', {}, el('span', { text: hourLabel(first) }), el('span', { text: hourLabel(Math.round((first + last) / 2)) }), el('span', { text: hourLabel(last) }))
-    )
-  );
-
-  // best sellers of the last 7 days, as overlapping swatches
-  const week = salesBetween(sales, startOfDay(addDays(new Date(), -6)), new Date());
-  const top = bestSellers(week, 3);
-  const byId = new Map(products.map((p) => [p.id, p]));
-  const hex = new Map((settings.colors || []).map((c) => [c.name, c.hex]));
-  const units = top.reduce((t, x) => t + x.qty, 0);
-
-  const swatches = el('div.best__swatches');
-  top.forEach((t, i) => {
-    const p = byId.get(t.productId);
-    const color = hex.get(p?.variants?.[0]?.color) || '#5a2a33';
-    const sw = el('span.best__sw', { style: `--c:${color};z-index:${3 - i}`, title: t.name });
-    if (p?.image) sw.appendChild(el('img', { src: p.image, alt: '' }));
-    else sw.appendChild(fromHTML(icon('shirt', 20)));
-    swatches.appendChild(sw);
-  });
-
-  host.appendChild(
-    el(
-      'section.card.best',
-      { role: 'button', tabindex: '0', onClick: () => navigate('reports') },
-      el('h3', { text: 'الأكثر طلباً' }),
-      top.length ? swatches : el('p.tiny.muted', { text: 'لسا ما في مبيعات هالأسبوع' }),
-      top.length ? el('p.best__line', { text: `${top[0].name}` }) : null,
-      top.length ? el('p.tiny.muted', { text: `${numInt(units)} قطعة انباعت هالأسبوع` }) : null
-    )
-  );
-}
-
-/* --- three small figures ---------------------------------------------- */
-function renderMini(root, sales, settings, refresh) {
-  const host = root.querySelector('#dash-mini');
-  clear(host);
-  const cur = settings.currency;
-  const daySales = salesOn(sales, viewDate);
-  const items = [
-    ['فواتير', orderCount(daySales), false],
-    ['متوسط الفاتورة', avgBasket(daySales), true],
-    ['ربح', profit(daySales), true],
-  ];
-  for (const [label, value] of items) {
-    const v = el('b.dash-mini__v', { text: '0' });
-    host.appendChild(
-      el(
-        'button.card.dash-mini__i',
-        { type: 'button', onClick: () => openDayInvoices(daySales, viewDate, cur, refresh) },
-        el('span', { text: label }),
-        v
-      )
-    );
-    countUp(v, Math.round(value), { duration: 800 });
-  }
-}
-
 /* --- stock line --------------------------------------------------------- */
 function renderStock(root, products, settings) {
   const host = root.querySelector('#dash-stock');
@@ -456,15 +314,6 @@ function renderStock(root, products, settings) {
           text: 'جدّد',
           onClick: () => openRestockPicker({ onDone: () => boot(document.getElementById('screen-dashboard')) }),
         })
-      )
-    );
-  } else {
-    host.appendChild(
-      el(
-        'button.card.stock-line',
-        { type: 'button', onClick: () => navigate('products') },
-        el('span.stock-line__ico.stock-line__ico--ok', {}, fromHTML(icon('package', 20))),
-        el('span.stock-line__txt', {}, el('b', { text: `${numInt(pieces)} قطعة بالمخزن` }), el('span', { text: `${numInt(products.length)} صنف · ولا صنف ناقص` }))
       )
     );
   }
@@ -620,54 +469,6 @@ function renderQuick(root) {
   );
 }
 
-/* --- trend chart ---------------------------------------------------- */
-function drawTrend(root, sales, cur) {
-  const canvas = root.querySelector('#trend-chart');
-  if (!canvas) return;
-
-  let series;
-  if (trendWindow === 1) {
-    series = hourlySeries(sales);
-    root.querySelector('#trend-range').textContent = 'ساعات اليوم';
-    root.querySelector('#trend-note').textContent = 'صباحاً → مساءً';
-  } else {
-    series = dailySeries(sales, trendWindow);
-    root.querySelector('#trend-range').textContent =
-      trendWindow === 7 ? 'آخر ٧ أيام' : 'آخر ٣٠ يوم';
-    root.querySelector('#trend-note').textContent = 'المبيعات اليومية';
-  }
-
-  const total = series.values.reduce((a, b) => a + b, 0);
-  const avg = total / (series.values.length || 1);
-  root.querySelector('#trend-total').innerHTML =
-    `${icon('coins')} <span>${moneyHTML(total, cur)} إجمالي</span>`;
-  root.querySelector('#trend-total').insertAdjacentHTML(
-    'beforeend',
-    ` <span style="color:var(--ink-3);font-weight:500">· متوسط ${num(Math.round(avg))}</span>`
-  );
-
-  lineChart(canvas, {
-    labels: series.labels,
-    values: series.values,
-    currency: cur,
-    color: '#ff1f3d',
-  });
-}
-
-function switchTrend(win) {
-  trendWindow = win;
-  const root = document.getElementById('screen-dashboard');
-  if (!root) return;
-  root.querySelectorAll('#trend-seg button').forEach((b) => {
-    b.classList.toggle('is-active', Number(b.dataset.win) === win);
-  });
-  // re-read data and redraw
-  loadAll().then(({ sales, settings }) => {
-    if (root.isConnected) drawTrend(root, sales, settings.currency);
-  });
-}
-
-/** Called by the router when leaving — stops chart timers. */
 export function destroy() {
   destroyCharts();
 }
