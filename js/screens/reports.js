@@ -1,5 +1,5 @@
 /**
- * Reports — date-ranged KPIs, charts and CSV / PDF export.
+ * Reports — date-ranged KPIs, charts and the PDF report.
  *
  * PDF export uses the browser's print pipeline (a dedicated print stylesheet)
  * rather than a library, because jsPDF cannot shape Arabic text correctly —
@@ -9,7 +9,7 @@ import { icon } from '../icons.js';
 import { printPage } from '../native.js';
 import {
   el, fromHTML, clear, moneyHTML, num, numInt, isoDate, dayKeyOf, startOfDay, endOfDay,
-  addDays, fmtDate, fmtTime, downloadText, toCSV, wait, sum,
+  addDays, fmtDate, fmtTime, wait, sum,
 } from '../utils.js';
 import { listProducts, listSales, listPurchases, listRefunds, storeLedger, getSettings } from '../db.js';
 import {
@@ -53,8 +53,7 @@ export function render() {
       title: 'التقارير',
       sub: 'فواتير المبيعات وأداءها خلال فترة محددة',
       actions: [
-        el('button.btn.btn--soft', { type: 'button', onClick: () => exportCSV() }, fromHTML(icon('download')), el('span', { text: 'CSV' })),
-        el('button.btn.btn--primary', { type: 'button', onClick: () => exportPDF() }, fromHTML(icon('printer')), el('span', { text: 'PDF' })),
+        el('button.btn.btn--primary', { type: 'button', onClick: () => exportPDF() }, fromHTML(icon('printer')), el('span', { text: 'تقرير PDF' })),
       ],
     })
   );
@@ -476,394 +475,32 @@ function invoiceRow(sale, cur, refresh) {
  * Export
  * ------------------------------------------------------------------ */
 
-async function exportCSV() {
-  if (!snapshot || !snapshot.sales.length) {
-    toast('لا توجد بيانات لتصديرها', 'warn');
+/**
+ * The PDF report: a printable document laid out like an accounting program's
+ * report (js/report-pdf.js), opened in its own window with a print button.
+ */
+async function exportPDF() {
+  if (!snapshot || (!snapshot.sales.length && !snapshot.refunds.length)) {
+    toast('لا توجد مبيعات في هذه الفترة', 'warn');
     return;
   }
-  const { sales, products, settings } = snapshot;
-  const cur = settings.currency;
-  const byId = new Map(products.map((p) => [p.id, p]));
-
-  const rows = [
-    ['تقرير مبيعات مفصل'],
-    ['من', isoDate(range.from), 'إلى', isoDate(range.to)],
-    ['إجمالي المبيعات', revenue(sales), 'صافي الربح', profit(sales), 'العمليات', orderCount(sales), 'الكمية المباعة', unitsSold(sales)],
-    [],
-    ['رقم الفاتورة', 'التاريخ', 'المنتج', 'التصنيف', 'المقاس', 'اللون', 'الكمية', 'سعر البيع', 'سعر التكلفة', 'إيراد السطر', 'تكلفة السطر', 'ربح السطر', 'خصم الفاتورة', 'إجمالي الفاتورة', 'الدفع'],
-  ];
-
-  for (const s of sales) {
-    for (const it of s.items) {
-      const p = byId.get(it.productId);
-      const cost = Number(it.costPrice) || 0;
-      const revenueLine = it.qty * it.price;
-      const costLine = it.qty * cost;
-      const profitLine = revenueLine - costLine;
-      rows.push([
-        s.receiptNo,
-        new Date(s.timestamp).toLocaleString('ar-SA'),
-        it.name,
-        p ? p.category : '',
-        it.size || '',
-        it.color || '',
-        it.qty,
-        it.price,
-        cost,
-        revenueLine.toFixed(2),
-        costLine.toFixed(2),
-        profitLine.toFixed(2),
-        s.discount || 0,
-        s.total,
-        { cash: 'نقود', card: 'بطاقة', transfer: 'تحويل' }[s.paymentMethod] || '',
-      ]);
-    }
-  }
-
-  rows.push([]);
-  const totalProfit = sales.reduce((sum, s) => {
-    return sum + s.items.reduce((ls, it) => ls + (it.qty * (it.price - (Number(it.costPrice) || 0))), 0);
-  }, 0);
-  rows.push(['الإجمالي', '', '', '', '', '', unitsSold(sales), '', '', '', '', totalProfit.toFixed(2), '', revenue(sales), '']);
-
-  const saved = await downloadText(
-    toCSV(rows),
-    `saher-report_${isoDate(range.from)}_${isoDate(range.to)}.csv`,
-    'text/csv;charset=utf-8'
-  );
-  toast(saved ? 'تم تصدير ملف CSV' : 'تعذّر تصدير ملف CSV', saved ? 'ok' : 'err');
-}
-
-function exportPDF() {
-  if (!snapshot || !snapshot.sales.length) {
-    toast('لا توجد بيانات لتصديرها', 'warn');
-    return;
-  }
-  const { sales, products, settings, allSales, allPurchases, refunds } = snapshot;
-  const cur = settings.currency;
-  const byId = new Map(products.map((p) => [p.id, p]));
-
-  const returnsInRange = (refunds || [])
-    .filter((r) => new Date(r.refundDate) >= range.from && new Date(r.refundDate) <= range.to);
-
-  // Build inventory rows (same logic as reports screen)
-  const inventoryByCat = new Map();
-  for (const p of products) {
-    const cat = p.category || 'غير مصنف';
-    const stock = p.variants?.reduce((s, v) => s + (Number(v.quantity) || 0), 0) || 0;
-    // Average cost from remaining lots (FIFO layers) — same as storeBalanceCard
-    let avgCost = 0;
-    if (p.variants?.length) {
-      let totalQty = 0, totalCost = 0;
-      for (const v of p.variants) {
-        const q = Number(v.quantity) || 0;
-        const c = Number(v.costPrice) || 0;
-        if (q > 0) { totalQty += q; totalCost += q * c; }
-      }
-      avgCost = totalQty > 0 ? totalCost / totalQty : 0;
-    } else {
-      avgCost = Number(p.costPrice) || 0;
-    }
-    const val = stock * avgCost;
-    const curVal = inventoryByCat.get(cat) || { qty: 0, value: 0, costSum: 0, costCount: 0 };
-    curVal.qty += stock;
-    curVal.value += val;
-    curVal.costSum += avgCost * stock;
-    curVal.costCount += stock;
-    inventoryByCat.set(cat, curVal);
-  }
-  const inventoryRows = [...inventoryByCat.entries()].map(([cat, d]) => ({
-    cat,
-    qty: d.qty,
-    avgCost: d.costCount > 0 ? d.costSum / d.costCount : 0,
-    value: d.value,
-    status: d.qty <= 5 ? 'منخفض (تنبيه)' : d.qty <= 15 ? 'قليل' : 'متوفر'
-  }));
-
-  // Build HTML document as string (standalone, no app UI)
-  const periodLabel = (() => {
-    switch (range.preset) {
-      case 'today': return 'يومي';
-      case 'yesterday': return 'يومي';
-      case '7': return 'أسبوعي';
-      case '30': return 'شهري';
-      case 'month': return 'شهري';
-      default: return 'مخصص';
-    }
-  })();
-
-  const now = new Date();
-  const generatedAt = `${fmtDate(now, true)} ${fmtTime(now)}`;
-
-  // Escape HTML helper
-  const esc = (s) => String(s).replace(/&/g, '&').replace(/</g, '<').replace(/>/g, '>').replace(/"/g, '"').replace(/'/g, '&apos;');
-
-  // Table row helper
-  const tr = (cells, cls = '') => `<tr${cls ? ` class="${cls}"` : ''}>${cells.map(c => typeof c === 'string' ? `<td>${c}</td>` : `<td style="${c.style || ''}">${c.html}</td>`).join('')}</tr>`;
-  const th = (text) => `<th>${esc(text)}</th>`;
-  const td = (html, align = 'start', color) => ({ html: esc(html), style: `text-align:${align};padding:5px 6px;border:1px solid #e8ddd0;vertical-align:middle${color ? `;color:${color}` : ''}` });
-
-  // Section 1: Executive Summary
-  const grossSales = revenue(sales);
-  const totalDiscount = discountGiven(sales);
-  const netSales = netRevenue(sales, refunds || []);
-  const totalRefunded = refundsTotal(refunds || []);
-  const cogs = grossSales - profit(sales);
-  const netProfitValue = netProfit(sales, refunds || []);
-  const orderCnt = orderCount(sales);
-
-  const section1 = `
-    <table class="report-table">
-      <thead><tr>${th('المؤشر الرئيسي')}${th('القيمة')}</tr></thead>
-      <tbody>
-        ${tr([td('إجمالي المبيعات (Gross Sales)'), td(moneyHTML(grossSales, cur), 'end')])}
-        ${tr([td('إجمالي الخصومات الممنوحة'), td(moneyHTML(totalDiscount, cur), 'end')])}
-        ${tr([td('إجمالي المرتجعات'), td(moneyHTML(totalRefunded, cur), 'end', totalRefunded > 0 ? '#c0392b' : '')])}
-        ${tr([td('صافي المبيعات (Net Sales = المبيعات - المرتجعات - الخصومات)'), td(moneyHTML(netSales, cur), 'end')])}
-        ${tr([td('إجمالي تكلفة البضاعة المباعة (COGS)'), td(moneyHTML(cogs, cur), 'end')])}
-        ${tr([td('صافي الربح (Net Profit = صافي المبيعات - التكلفة - أثر المرتجعات)'), td(moneyHTML(netProfitValue, cur), 'end', netProfitValue >= 0 ? '#1e7a3a' : '#c0392b')])}
-        ${tr([td('عدد الفواتير المكتملة'), td(String(orderCnt), 'center')])}
-        ${tr([td('عدد المرتجعات'), td(String((refunds || []).length), 'center')])}
-        ${tr([td('إجمالي بنود الفواتير'), td(String(sales.reduce((a, s) => a + s.items.length, 0)), 'center')])}
-      </tbody>
-    </table>
-  `;
-
-  // Section 2: Invoice Details (no payment method column)
-  let section2Rows = '';
-  for (const s of sales) {
-    for (let i = 0; i < s.items.length; i++) {
-      const it = s.items[i];
-      const p = byId.get(it.productId);
-      const variantStr = (it.size !== '—' || it.color !== '—') ? ` · ${esc(it.size)}/${esc(it.color)}` : '';
-      section2Rows += tr([
-        td(i === 0 ? esc(s.receiptNo) : '', 'center'),
-        td(i === 0 ? `${fmtDate(s.timestamp)} ${fmtTime(s.timestamp)}` : '', 'center'),
-        td(i === 0 ? (p ? esc(p.category) : 'عميل نقدي') : ''),
-        td(`${esc(it.name)} (×${it.qty})${variantStr}`),
-        td(moneyHTML(it.qty * it.price, cur), 'end'),
-        td(s.isRefund ? 'مرتجع' : 'مكتملة', 'center', s.isRefund ? '#c0392b' : '#1e7a3a')
-      ], i % 2 === 0 ? 'alt' : '');
-    }
-  }
-  const section2 = `
-    <table class="report-table">
-      <thead><tr>${th('رقم الفاتورة')}${th('التاريخ والوقت')}${th('اسم العميل / التصنيف')}${th('البنود والكميات')}${th('إجمالي الفاتورة')}${th('الحالة')}</tr></thead>
-      <tbody>${section2Rows}</tbody>
-    </table>
-  `;
-
-  // Section 3: Line-item Profit Breakdown
-  let section3Rows = '';
-  for (const s of sales) {
-    for (let i = 0; i < s.items.length; i++) {
-      const it = s.items[i];
-      const cost = Number(it.costPrice) || 0;
-      const lineRev = it.qty * it.price;
-      const lineCost = it.qty * cost;
-      const lineProfit = lineRev - lineCost;
-      const variantStr = (it.size !== '—' || it.color !== '—') ? ` · ${esc(it.size)}/${esc(it.color)}` : '';
-      section3Rows += tr([
-        td(i === 0 ? esc(s.receiptNo) : '', 'center'),
-        td(`${esc(it.name)}${variantStr}`),
-        td(String(it.qty), 'center'),
-        td(moneyHTML(it.price, cur), 'end'),
-        td(moneyHTML(lineRev, cur), 'end'),
-        td(moneyHTML(lineCost, cur), 'end'),
-        td(moneyHTML(lineProfit, cur), 'end', lineProfit >= 0 ? '#1e7a3a' : '#c0392b')
-      ], i % 2 === 0 ? 'alt' : '');
-    }
-  }
-  const section3 = `
-    <table class="report-table">
-      <thead><tr>${th('رقم الفاتورة')}${th('الصنف (مع المقاس/اللون)')}${th('الكمية')}${th('سعر البيع/قطعة')}${th('إجمالي السعر')}${th('التكلفة الفعلية (FIFO)')}${th('الربح الصافي')}</tr></thead>
-      <tbody>${section3Rows}</tbody>
-    </table>
-  `;
-
-  // Section 4: Returns
-  let section4 = '';
-  if (returnsInRange.length) {
-    let section4Rows = '';
-    for (const s of returnsInRange) {
-      for (let i = 0; i < s.items.length; i++) {
-        const it = s.items[i];
-        const variantStr = (it.size !== '—' || it.color !== '—') ? ` · ${esc(it.size)}/${esc(it.color)}` : '';
-        section4Rows += tr([
-          td(i === 0 ? esc(s.receiptNo) : '', 'center'),
-          td(i === 0 ? esc(s.originalSaleId || '—') : '', 'center'),
-          td(i === 0 ? `${fmtDate(s.timestamp)} ${fmtTime(s.timestamp)}` : '', 'center'),
-          td(`${esc(it.name)}${variantStr}`),
-          td(String(it.qty), 'center'),
-          td(moneyHTML(it.qty * it.price, cur), 'end'),
-          td(i === 0 ? esc({ cash: 'نقداً من الصندوق', card: 'إلغاء بطاقة', transfer: 'تحويل عكسي' }[s.paymentMethod] || '—') : '', 'center')
-        ], i % 2 === 0 ? 'alt' : '');
-      }
-    }
-    section4 = `
-      <table class="report-table">
-        <thead><tr>${th('رقم سند المرتجع')}${th('الفاتورة الأصلية')}${th('التاريخ')}${th('الصنف المرتجع')}${th('الكمية')}${th('مبلغ الاسترجاع')}${th('طريقة رد المبلغ')}</tr></thead>
-        <tbody>${section4Rows}</tbody>
-      </table>
-    `;
-  } else {
-    section4 = '<div class="empty-section">لا توجد مرتجعات في هذه الفترة</div>';
-  }
-
-  // Section 5: Inventory (no low-stock column if no threshold in app)
-  let section5Rows = '';
-  for (let i = 0; i < inventoryRows.length; i++) {
-    const r = inventoryRows[i];
-    section5Rows += tr([
-      td(esc(r.cat)),
-      td(`${numInt(r.qty)} قطعة`, 'center'),
-      td(moneyHTML(r.avgCost, cur), 'end'),
-      td(moneyHTML(r.value, cur), 'end'),
-      td(esc(r.status), 'center', r.status.includes('تنبيه') ? '#c0392b' : r.status.includes('قليل') ? '#e67e22' : '#1e7a3a')
-    ], i % 2 === 0 ? 'alt' : '');
-  }
-  const section5 = `
-    <table class="report-table">
-      <thead><tr>${th('التصنيف / الصنف')}${th('الكمية الحالية')}${th('متوسط التكلفة/قطعة')}${th('إجمالي قيمة المخزون')}${th('حالة التنبيه')}</tr></thead>
-      <tbody>${section5Rows}</tbody>
-    </table>
-  `;
-
-  // Build complete HTML document
-  const logoDataUri = settings.logo ? esc(settings.logo) : '';
-  const storeName = esc(settings.storeName || 'متجر ساهر');
-  const periodStr = `${fmtDate(range.from)} — ${fmtDate(range.to)} (${periodLabel})`;
-
-  const html = `<!doctype html>
-<html lang="ar" dir="rtl">
-<head>
-<meta charset="utf-8">
-<title>تقرير ${storeName} — ${periodStr}</title>
-<style>
-  @page { size: A4; margin: 12mm; }
-  @media print {
-    @page { margin: 12mm; }
-    thead { display: table-header-group; }
-    tbody { display: table-row-group; }
-    tr { page-break-inside: avoid; }
-    .no-print { display: none !important; }
-    .page-break { page-break-before: always; }
-  }
-  * { box-sizing: border-box; }
-  body { font-family: "Cairo", "Tahoma", "Arial", sans-serif; color: #1a1616; line-height: 1.5; margin: 0; padding: 0; background: white; font-size: 10px; }
-  .page { padding: 0; }
-  .report-header { border-bottom: 3px solid #6b1d2f; padding: 16px 0 12px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
-  .report-header__left h1 { font-size: 20px; color: #6b1d2f; margin: 0 0 4px; font-weight: 800; }
-  .report-header__left .store { font-size: 12px; color: #5e4a4e; }
-  .report-header__left .period { font-size: 11px; color: #7a6a6e; margin-top: 2px; }
-  .report-header__right { width: 64px; height: 64px; border-radius: 12px; background: linear-gradient(135deg,#6b1d2f,#8b2d3f); color: #fff; display: grid; place-items: center; font-size: 24px; flex-shrink: 0; }
-  .report-header__right img { width: 64px; height: 64px; border-radius: 12px; object-fit: cover; }
-  .section { margin: 16px 0 24px; page-break-inside: auto; }
-  .section-title { font-size: 15px; color: #6b1d2f; font-weight: 800; border-bottom: 2px solid #6b1d2f; padding-bottom: 6px; margin: 0 0 10px; }
-  .report-table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 9px; }
-  .report-table th, .report-table td { padding: 5px 6px; border: 1px solid #e8ddd0; vertical-align: middle; }
-  .report-table th { background: #6b1d2f; color: white; font-weight: 700; font-size: 9px; text-align: center; }
-  .report-table tr.alt td { background: #fafaf9; }
-  .empty-section { padding: 16px; text-align: center; color: #8f787c; font-size: 11px; }
-  .report-footer { margin-top: 24px; padding-top: 16px; border-top: 2px dashed #d4c8b8; text-align: center; color: #8f787c; font-size: 9px; }
-  .page-number { position: running(pageNum); }
-  @page { @bottom-center { content: counter(page) " / " counter(pages); font-size: 8px; color: #8f787c; } }
-</style>
-</head>
-<body>
-  <div class="page">
-    <div class="report-header">
-      <div class="report-header__left">
-        <h1>تقرير ${storeName}</h1>
-        <div class="store">${storeName}</div>
-        <div class="period">الفترة: ${esc(periodStr)}</div>
-      </div>
-      <div class="report-header__right">${logoDataUri ? `<img src="${logoDataUri}" alt="logo">` : 'س'}</div>
-    </div>
-
-    <div class="section">
-      <div class="section-title">1. الملخص العام (Executive Summary)</div>
-      ${section1}
-    </div>
-
-    <div class="section page-break">
-      <div class="section-title">2. تفاصيل الفواتير (Sales & Invoices Detail)</div>
-      ${section2}
-    </div>
-
-    <div class="section page-break">
-      <div class="section-title">3. تفاصيل البنود والربحية (Line-Item & Profit Breakdown)</div>
-      ${section3}
-    </div>
-
-    <div class="section page-break">
-      <div class="section-title">4. المرتجعات (Returns Report)</div>
-      ${section4}
-    </div>
-
-    <div class="section page-break">
-      <div class="section-title">5. المخزون (Inventory & Stock Valuation)</div>
-      ${section5}
-    </div>
-
-    <div class="report-footer">
-      <div>تم إنشاء التقرير في ${esc(generatedAt)}</div>
-      <div style="margin-top:4px">${storeName} · نظام ساهر لإدارة المتاجر</div>
-    </div>
-  </div>
-</body>
-</html>`;
-
-  // Print using the new native.js API that accepts custom HTML
-  printPage({ html, jobName: `تقرير ${storeName} — ${periodStr}` }).catch((err) => {
+  const { sales, products, settings, refunds, allSales, allPurchases } = snapshot;
+  const { buildReportHTML } = await import('../report-pdf.js');
+  const allRefunds = await listRefunds();
+  const html = buildReportHTML({
+    sales,
+    refunds,
+    products,
+    settings,
+    from: range.from,
+    to: range.to,
+    ledger: storeLedger(allSales, allPurchases, settings, allRefunds),
+  });
+  printPage({ html, jobName: `تقرير ${settings.storeName || ''} ${isoDate(range.from)}` }).catch((err) => {
     console.warn('[print] failed', err);
-    toast('تعذّر فتح نافذة الطباعة', 'err');
+    toast('تعذّر فتح التقرير', 'err');
   });
 }
-
-function section(title, subtitle) {
-  return el(
-    'div',
-    { style: 'margin:24px;padding:0 24px' },
-    el('h2', { style: 'font-size:20px;color:#6b1d2f;margin:0 0 4px;font-weight:800;border-bottom:2px solid #6b1d2f;padding-bottom:6px', text: title }),
-    subtitle ? el('div', { style: 'font-size:12px;color:#8f787c;margin-bottom:12px', text: subtitle }) : null
-  );
-}
-
-function row(label, value, color) {
-  return el('tr', {},
-    td(label),
-    td(value, 'end', color)
-  );
-}
-
-function injectPrintStyles() {
-  if (document.getElementById('report-print-styles')) return;
-  const style = document.createElement('style');
-  style.id = 'report-print-styles';
-  style.textContent = `
-    @page { size: A4; margin: 12mm; }
-    @media print {
-      .report-table { page-break-inside: auto; }
-      .report-table tr { page-break-inside: avoid; page-break-after: auto; }
-      .report-table thead { display: table-header-group; }
-      .report-table tbody { display: table-row-group; }
-      body { background: white !important; margin: 0; }
-      #print-root > div { padding: 0 !important; max-width: none !important; margin: 0 !important; }
-      @page { margin: 10mm; }
-    }
-    .report-table { width: 100%; border-collapse: collapse; margin-top: 8px; }
-    .report-table th, .report-table td { padding: 6px 8px; border: 1px solid #e8ddd0; vertical-align: middle; }
-    .report-table th { background: #6b1d2f; color: white; font-weight: 700; font-size: 10px; text-align: center; }
-    .report-table td { font-size: 10px; color: #1a1616; }
-    .report-table tr:hover td { background: #fdf8f3; }
-  `;
-  document.head.appendChild(style);
-}
-
-const th = (t) => el('th', { style: 'text-align:center;padding:6px 8px;background:#6b1d2f;color:white;font-weight:700;font-size:10px;border:1px solid #e8ddd0', text: t });
-const td = (t, align = 'start', color) =>
-  el('td', { style: `text-align:${align};padding:5px 6px;border:1px solid #e8ddd0;vertical-align:middle${color ? `;color:${color}` : ''}`, html: t });
 
 function storeBalanceCard(ledger, cur) {
   const line = (label, value, sign) =>
@@ -945,33 +582,6 @@ export function destroy() {
 }
 
 export default { render, destroy };
-function reportSectionTitle(text, iconName) {
-  return el(
-    'div',
-    { style: 'margin:28px 0 10px;padding-bottom:6px;border-bottom:2px solid #6b1d2f;display:flex;align-items:center;gap:8px' },
-    fromHTML(icon(iconName)),
-    el('h2', { style: 'font-size:18px;color:#6b1d2f;margin:0;font-weight:700', text })
-  );
-}
-
-function kpiCard(label, value, iconName, color) {
-  return el(
-    'div',
-    { style: 'background:#faf7f2;border:1px solid #eae0d2;border-radius:12px;padding:16px;display:flex;flex-direction:column;align-items:center;gap:6px' },
-    el('div', { style: `width:36px;height:36px;border-radius:10px;background:${color}20;display:grid;place-items:center;color:${color}`, html: icon(iconName) }),
-    el('div', { style: 'font-size:11px;color:#8f787c;font-weight:600;text-align:center', text: label }),
-    el('div', { style: 'font-size:18px;font-weight:800;color:#1a1616', html: value })
-  );
-}
-
-function statRow(label, value, color) {
-  return el('div', { style: 'text-align:center' },
-    el('div', { style: 'font-size:11px;color:#8f787c;font-weight:600', text: label }),
-    el('div', { style: `font-size:16px;font-weight:700;color:${color};margin-top:2px`, html: moneyHTML(value, cur) })
-  );
-}
-
-
 /**
  * "الرصيد العام للمتجر" — the shop's cash position, in its own card above the
  * range's trading figures and deliberately a different shape from them.

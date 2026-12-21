@@ -36,6 +36,7 @@ const STORE_LABELS = {
   suppliers: 'موردون',
   supplierInvoices: 'فواتير شراء',
   supplierPayments: 'دفعات موردين',
+  refunds: 'المرتجعات',
   settings: 'إعدادات',
 };
 
@@ -175,7 +176,9 @@ function summaryBody(file, extra) {
         el('div', {}, el('b', { text: `${storeLabel(name)}: ` }), el('span', { text: count(counts[name]) }))),
       el('div', { style: 'height:6px' }),
       el('div', {}, el('b', { text: 'المجاميع: ' }), el('span', { text: describeTotals(file.totals) })),
-      el('div', {}, el('b', { text: 'بصمة التحقق: ' }), el('span.ltr', { style: 'font-size:11px', text: (file.fingerprint?.value || '').slice(0, 16) + '…' })),
+      file.fingerprint?.value
+        ? el('div', {}, el('b', { text: 'بصمة التحقق: ' }), el('span.ltr', { style: 'font-size:11px', text: file.fingerprint.value.slice(0, 16) + '…' }))
+        : null,
     ),
     extra ? el('p.tiny.muted', { style: 'margin-top:10px', text: extra }) : null,
   );

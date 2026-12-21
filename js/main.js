@@ -151,30 +151,27 @@ function buildTopbar() {
   // The brand is decoration, not a link. It looked like a button, so it read
   // as one — tapping the app's own name and being thrown to the dashboard is
   // the kind of thing that makes people tap it twice to see if it broke.
-  bar.appendChild(
-    el(
-      'span.brand',
-      { 'aria-hidden': 'true' },
-      el('span.brand__mark', {}, fromHTML(logoImg())),
-      el('span.brand__name', { text: 'Store Hub' })
-    )
-  );
+  // The logo, transparent and at a size it can be read at.
+  bar.appendChild(el('span.brand', { 'aria-hidden': 'true' }, el('span.brand__mark', {}, fromHTML(logoImg()))));
 
-  // The green dot beside the store name says "this device is online and
-  // selling" — it is a status light, not a shortcut. Settings has its own
-  // button two icons away; turning the status light into a link made the
-  // indicator lie about what it was.
+  // The store's name is the title of the bar; under it, in words, whether the
+  // device is online. Offline is normal for this app, so it reads as a state
+  // ("بدون إنترنت · يعمل محلياً"), never as an error.
   bar.appendChild(
     el(
-      'span.store-pill',
-      { id: 'store-pill', title: 'حالة الاتصال ونشاط المتجر' },
-      el('span.store-pill__dot'),
-      el('span.store-pill__name', { id: 'topbar-context', text: '—' })
+      'div.store-title',
+      { id: 'store-pill' },
+      el('span.store-title__name.store-pill__name', { id: 'topbar-context', text: '—' }),
+      el(
+        'span.store-title__net',
+        { id: 'net-state', role: 'status' },
+        el('span.store-title__net-ico', { id: 'net-ico', html: icon('wifi', 13) }),
+        el('span', { id: 'net-text', text: 'متصل' })
+      )
     )
   );
 
   const end = el('div.topbar__end');
-  end.appendChild(el('span.net-dot', { id: 'net-dot', title: 'متصل' }, el('i')));
 
   // The storefront button beside the settings gear is the cart's own handle.
   //
@@ -256,27 +253,58 @@ function paintStoreName() {
  * ------------------------------------------------------------------ */
 
 function wireConnectivity() {
-  const bar = document.getElementById('offline-bar');
-  const dot = document.getElementById('net-dot');
-
   const sync = () => {
     const on = navigator.onLine;
-    if (bar) bar.hidden = on;
-    if (dot) {
-      dot.classList.toggle('is-off', !on);
-      dot.title = on ? 'متصل' : 'غير متصل — التطبيق يعمل محلياً';
-    }
+    document.body.classList.toggle('is-offline', !on);
+    const text = document.getElementById('net-text');
+    const ico = document.getElementById('net-ico');
+    if (text) text.textContent = on ? 'متصل' : 'بدون إنترنت · يعمل محلياً';
+    if (ico) ico.innerHTML = icon(on ? 'wifi' : 'wifiOff', 13);
   };
 
   window.addEventListener('online', () => {
     sync();
-    toast('عاد الاتصال', 'ok', 1800);
+    toast('رجع الإنترنت', 'ok', 1800);
   });
   window.addEventListener('offline', () => {
     sync();
-    toast('لا يوجد إنترنت — كل البيانات متاحة محلياً', 'warn', 2600);
+    toast('انقطع الإنترنت. البرنامج شغال عادي', 'warn', 2600);
   });
   sync();
+}
+
+/* ------------------------------------------------------------------ *
+ * Ember background
+ * ------------------------------------------------------------------ */
+
+/**
+ * The red glow behind the glass. Three soft blobs, each drifting to a new
+ * random spot every 16–28 s with a transition as long as the wait, so the
+ * movement never repeats and never stops. Only `transform` changes, once per
+ * blob per cycle, so it costs nothing between moves. Still on weak phones and
+ * with reduced motion.
+ */
+function mountEmber() {
+  if (document.getElementById('ember')) return;
+  const host = el('div.ember', { id: 'ember', 'aria-hidden': 'true' });
+  const blobs = [1, 2, 3].map((n) => el(`span.ember__blob.ember__blob--${n}`));
+  blobs.forEach((b) => host.appendChild(b));
+  document.body.prepend(host);
+
+  const still =
+    document.documentElement.classList.contains('fx-lite') ||
+    (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  if (still) return;
+
+  const rand = (min, max) => min + Math.random() * (max - min);
+  const move = (b) => {
+    const ms = Math.round(rand(16000, 28000));
+    b.style.transitionDuration = `${ms}ms`;
+    b.style.transform = `translate3d(${rand(-28, 28).toFixed(1)}vw, ${rand(-22, 22).toFixed(1)}vh, 0) scale(${rand(0.85, 1.25).toFixed(2)})`;
+    setTimeout(() => move(b), ms);
+  };
+  // first move soon, staggered, so the screen is alive from the start
+  blobs.forEach((b, i) => setTimeout(() => move(b), 300 + i * 900));
 }
 
 /* ------------------------------------------------------------------ *
@@ -519,6 +547,7 @@ function applyEffectsTier() {
 
 async function boot() {
   applyEffectsTier();
+  mountEmber();
   const splash = document.getElementById('boot');
   const shell = document.getElementById('shell');
   const openedAt = performance.now();
@@ -636,6 +665,7 @@ async function boot() {
 
   wireConnectivity();
   wireInstallPrompt();
+  setTimeout(() => import('./install-prompt.js').then((m) => m.maybeShowInstallPrompt()).catch(() => {}), 2500);
   wireGlobalHandlers();
   wireNativeBack();
   refreshLowStockBadge();

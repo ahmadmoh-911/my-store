@@ -1,13 +1,17 @@
 /**
- * Dashboard — the landing screen.
- * Shows today's performance, inventory health, the sales trend and quick actions.
+ * Dashboard — the landing screen (the "جمرة+" design).
+ *
+ * Top to bottom: the day's takings on a tailor's measuring tape that unrolls
+ * toward the daily target, the day's pulse by hour beside the week's best
+ * sellers, three small figures, the stock line, quick actions, the sales trend
+ * and the day's invoices. Every block opens the thing it describes.
  */
 import { icon } from '../icons.js';
 import { el, fromHTML, clear, countUp, num, numInt, moneyHTML, fmtDate, fmtDayName, addDays, startOfDay } from '../utils.js';
 import { stockOf } from '../db.js';
 import {
-  loadAll, salesOn, revenue, orderCount, avgBasket,
-  pctChange, dailySeries, hourlySeries, lowStockProducts,
+  loadAll, salesOn, salesBetween, revenue, orderCount, avgBasket, profit,
+  pctChange, dailySeries, hourlySeries, lowStockProducts, bestSellers,
 } from '../analytics.js';
 import { lineChart, destroyCharts } from '../charts.js';
 import { emptyState, openSheet, toast, saleRow } from '../components.js';
@@ -28,22 +32,13 @@ let viewDate = new Date();
 const isToday = (d) => startOfDay(d).getTime() === startOfDay(new Date()).getTime();
 
 export function render() {
-  // `render()` is the router's entry point — it runs only when the Dashboard is
-  // newly navigated to, not on the in-screen repaints. `viewDate` lives at
-  // module scope, so without this the day the owner walked to (setDay) survived
-  // leaving the screen and a sale made afterwards landed under the wrong date.
-  // In-screen day navigation goes through setDay() → boot(), which is untouched.
+  // `render()` runs only when the Dashboard is newly navigated to; the day
+  // arrows repaint through boot(). Reset the day so a sale made after leaving
+  // the screen is never shown under a day the owner walked to earlier.
   viewDate = new Date();
 
-  const root = el('div.screen', { id: 'screen-dashboard' });
+  const root = el('div.screen.dash', { id: 'screen-dashboard' });
 
-  // --- skeleton shell: the layout appears instantly, numbers fill in ---
-  const statsHost = el('div.stat-grid', { id: 'dash-stats' });
-
-  // After the KPI row the dashboard is exactly two things: the sales trend and
-  // the day's invoices. The stock-alert column, the best-sellers block and the
-  // stock-by-category chart were three more places to look for something the
-  // owner was not asking about.
   const body = el(
     'div',
     {},
@@ -86,14 +81,15 @@ export function render() {
         el('button.card-head__action', { type: 'button', text: 'التقرير الكامل', onClick: () => navigate('reports') })
       )
     ),
-    el('div.card', { id: 'dash-invoices', style: 'margin-top:16px' })
+    el('div.card', { id: 'dash-invoices', style: 'margin-top:14px' })
   );
 
   root.appendChild(el('div', { id: 'dash-backup-nag' }));
-  root.appendChild(el('div', { id: 'dash-hero', class: 'hero skeleton', style: 'height:150px' }));
-  root.appendChild(el('div', { id: 'dash-daynav' }));
-  root.appendChild(statsHost);
-  root.appendChild(el('div', { id: 'dash-quick', class: 'quick-actions' }));
+  root.appendChild(el('section', { id: 'dash-hero', class: 'tape-card skeleton', style: 'height:230px' }));
+  root.appendChild(el('div.dash-pair', { id: 'dash-pair' }));
+  root.appendChild(el('div.dash-mini', { id: 'dash-mini' }));
+  root.appendChild(el('div', { id: 'dash-stock' }));
+  root.appendChild(el('div', { id: 'dash-quick', class: 'dash-quick' }));
   root.appendChild(body);
 
   boot(root);
@@ -172,65 +168,24 @@ function openDriveSettings() {
 
 async function boot(root) {
   const { products, sales, settings } = await loadAll();
-  // Callers pass `document.getElementById(...)`, which is null the moment the
-  // user leaves the dashboard — e.g. the restock picker's onDone firing after a
-  // sheet was opened from somewhere else. Nothing to repaint, so just stop.
+  // Callers pass `document.getElementById(...)`, which is null once the user
+  // has left the dashboard. Nothing to repaint, so just stop.
   if (!root || !root.isConnected) return;
 
   const cur = settings.currency;
-  renderHero(root, products, sales, settings);
-  renderDayNav(root);
-  renderStats(root, sales, products, settings);
+  const refresh = () => {
+    const r = document.getElementById('screen-dashboard');
+    if (r && r.isConnected) boot(r);
+  };
+  renderHero(root, sales, settings, refresh);
+  renderPair(root, sales, products, settings);
+  renderMini(root, sales, settings, refresh);
+  renderStock(root, products, settings);
   renderQuick(root);
   renderDayInvoices(root, sales, settings);
 
   destroyCharts();
   drawTrend(root, sales, cur);
-}
-
-/* --- day navigator -------------------------------------------------- *
- * وحدة صغيرة بإطار تحت «مرحبًا متجري»: سهم السابق | زر «اليوم» في المنتصف |
- * سهم التالي. بترتيب RTL: السابق أول عنصر (يظهر يمينًا) والتالي آخره
- * (يظهر يسارًا)، وزر «اليوم» دائمًا ظاهر — معطّل ومميز حين نكون فيه فعلًا.
- * ------------------------------------------------------------------- */
-function renderDayNav(root) {
-  const host = root.querySelector('#dash-daynav');
-  clear(host);
-
-  const today = isToday(viewDate);
-  const label = today
-    ? new Date().toLocaleDateString('ar-EG', { weekday: 'long' })
-    : `${fmtDate(viewDate)} · ${fmtDayName(viewDate)}`;
-
-  host.appendChild(
-    el(
-      'div.daynav',
-      {},
-      el('button.icon-btn.daynav__arrow', {
-        type: 'button',
-        'aria-label': 'اليوم السابق',
-        onClick: () => setDay(-1),
-      }, fromHTML(icon('chevronRight'))),
-      el(
-        'div.daynav__center',
-        {},
-        el('span.daynav__label', { text: label }),
-        el('button.daynav__today-btn', {
-          type: 'button',
-          text: 'اليوم',
-          disabled: today ? '' : null,
-          'aria-current': today ? 'date' : null,
-          onClick: () => setDay(0, true),
-        })
-      ),
-      el('button.icon-btn.daynav__arrow', {
-        type: 'button',
-        'aria-label': 'اليوم التالي',
-        disabled: today ? '' : null,
-        onClick: () => setDay(1),
-      }, fromHTML(icon('chevronLeft')))
-    )
-  );
 }
 
 function setDay(delta, toToday = false) {
@@ -241,162 +196,278 @@ function setDay(delta, toToday = false) {
   if (root && root.isConnected) boot(root);
 }
 
-/* --- hero ---------------------------------------------------------- */
-function renderHero(root, products, sales, settings) {
+/* --- daily target ---------------------------------------------------- */
+
+/**
+ * The day's target. The owner's own figure from Settings when there is one;
+ * otherwise 10% above the average of the days that had sales in the 30 days
+ * before, rounded up to a round number. A new shop with no history gets 1,000.
+ */
+export function dailyTarget(sales, settings, day = new Date()) {
+  const own = Number(settings?.dailyGoal) || 0;
+  if (own > 0) return own;
+  const end = startOfDay(day);
+  const from = addDays(end, -30);
+  const totals = new Map();
+  for (const s of sales || []) {
+    const t = new Date(s.timestamp);
+    if (t >= from && t < end) {
+      const k = startOfDay(t).getTime();
+      totals.set(k, (totals.get(k) || 0) + (Number(s.total) || 0));
+    }
+  }
+  const days = [...totals.values()].filter((v) => v > 0);
+  if (!days.length) return 1000;
+  const avg = days.reduce((a, b) => a + b, 0) / days.length;
+  const step = avg >= 5000 ? 500 : 100;
+  return Math.max(step, Math.ceil((avg * 1.1) / step) * step);
+}
+
+/** 12,500 → "12.5K", 3000 → "3K". */
+function shortK(v) {
+  if (v < 1000) return numInt(v);
+  const k = v / 1000;
+  return `${Number.isInteger(k) ? k : k.toFixed(1)}K`;
+}
+
+/** Digits that roll into place, each with a short motion blur. */
+function rollNumber(value) {
+  const text = numInt(Math.round(value));
+  const wrap = el('span.roll', { 'aria-label': text });
+  let i = 0;
+  for (const ch of text) {
+    if (!/\d/.test(ch)) {
+      wrap.appendChild(el('span.roll__sep', { text: ch, 'aria-hidden': 'true' }));
+      continue;
+    }
+    const col = el('span.roll__col', { 'aria-hidden': 'true', style: `--d:${ch};animation-delay:${i * 70}ms` });
+    for (let r = 0; r < 20; r++) col.appendChild(el('span', { text: String(r % 10) }));
+    wrap.appendChild(el('span.roll__dg', {}, col));
+    i++;
+  }
+  return wrap;
+}
+
+/* --- hero: the day's takings on a measuring tape ---------------------- */
+function renderHero(root, sales, settings, refresh) {
   const host = root.querySelector('#dash-hero');
   clear(host);
   host.classList.remove('skeleton');
   host.style.height = '';
 
-  const now = new Date();
-  // greet the shop owner, not the shop — falls back to the store name until an
-  // owner name is filled in under Settings
-  const who = (settings.ownerName || '').trim() || settings.storeName;
+  const cur = settings.currency;
+  const day = viewDate;
+  const today = isToday(day);
+  const daySales = salesOn(sales, day);
+  const rev = revenue(daySales);
+  const prev = revenue(salesOn(sales, addDays(day, -1)));
+  const change = pctChange(rev, prev);
+  const goal = dailyTarget(sales, settings, day);
+  const p = Math.max(0, Math.min(1, goal ? rev / goal : 0));
+  const left = Math.max(0, goal - rev);
+
+  const h = new Date().getHours();
+  const hello = h < 12 ? 'صباح الخير' : 'مساء الخير';
+  const who = (settings.ownerName || '').trim();
 
   host.appendChild(
     el(
-      'div.hero__row',
+      'div.tape-card__top',
       {},
       el(
         'div',
         { style: 'min-width:0' },
-        el('div.hero__greet', { text: `مرحبا ${who}` }),
-        el('div.hero__sub', { text: `${fmtDayName(now)} ${fmtDate(now)}` })
+        el('p.tape-card__hello', { text: who ? `${hello}، ${who}` : hello }),
+        el('p.tape-card__label', { text: today ? 'مبيعات اليوم' : `مبيعات ${fmtDayName(day)} ${fmtDate(day)}` })
+      ),
+      el(
+        'div.daystep',
+        { role: 'group', 'aria-label': 'التنقل بين الأيام' },
+        el('button.daystep__btn', { type: 'button', 'aria-label': 'اليوم السابق', onClick: () => setDay(-1) }, fromHTML(icon('chevronRight', 18))),
+        el('button.daystep__today', {
+          type: 'button',
+          text: 'اليوم',
+          disabled: today ? '' : null,
+          'aria-current': today ? 'date' : null,
+          onClick: () => setDay(0, true),
+        }),
+        el('button.daystep__btn', { type: 'button', 'aria-label': 'اليوم التالي', disabled: today ? '' : null, onClick: () => setDay(1) }, fromHTML(icon('chevronLeft', 18)))
       )
+    )
+  );
+
+  const figure = el('button.tape-card__figure', {
+    type: 'button',
+    'aria-label': `مبيعات ${today ? 'اليوم' : fmtDate(day)}: ${numInt(rev)} ${cur}. افتح الفواتير`,
+    onClick: () => openDayInvoices(daySales, day, cur, refresh),
+  });
+  figure.appendChild(rollNumber(rev));
+  figure.appendChild(el('small', { text: cur === 'ILS' ? 'شيكل' : cur }));
+  if (change !== null) {
+    figure.appendChild(
+      el(
+        `span.delta.delta--${change >= 0 ? 'up' : 'down'}`,
+        { title: 'عن اليوم السابق' },
+        fromHTML(icon(change >= 0 ? 'trendingUp' : 'trendingDown', 14)),
+        el('span', { text: `${change >= 0 ? '+' : ''}${change.toFixed(0)}%` })
+      )
+    );
+  }
+  host.appendChild(figure);
+
+  // The tape. Marks at a quarter, half and three quarters of the target.
+  const marks = el('div.tape__nums');
+  [0.25, 0.5, 0.75].forEach((f) => marks.appendChild(el('span', { style: `right:${f * 100}%`, text: shortK(goal * f) })));
+  const tape = el(
+    'div.tape',
+    { style: `--p:${p.toFixed(4)}`, role: 'img', 'aria-label': `${Math.round(p * 100)}% من هدف اليوم ${numInt(goal)}` },
+    el('div.tape__track', {}, el('span.tape__goal', { text: `الهدف ${numInt(goal)}` })),
+    el('div.tape__strip', {}, el('div.tape__ticks'), marks),
+    el('div.tape__hook'),
+    el('span.tape__need', { text: `${Math.round(p * 100)}%` }),
+    el('div.tape__case', {}, el('span.tape__spin'))
+  );
+  host.appendChild(tape);
+
+  host.appendChild(
+    el('p.tape-card__left', {
+      html:
+        rev >= goal
+          ? `وصلت هدف ${today ? 'اليوم' : 'هاليوم'}، وزدت عليه <b>${numInt(rev - goal)} ${cur === 'ILS' ? 'شيكل' : cur}</b>`
+          : today
+            ? `باقيلك <b>${numInt(left)} ${cur === 'ILS' ? 'شيكل' : cur}</b> وبتوصل هدف اليوم`
+            : `كان ناقص <b>${numInt(left)} ${cur === 'ILS' ? 'شيكل' : cur}</b> عن الهدف`,
+    })
+  );
+}
+
+/* --- the day's pulse + the week's best sellers ------------------------ */
+function renderPair(root, sales, products, settings) {
+  const host = root.querySelector('#dash-pair');
+  clear(host);
+
+  // pulse: what sold in each hour of the open day, 9 am to 10 pm
+  const key = startOfDay(viewDate).getTime();
+  const hours = new Array(24).fill(0);
+  for (const s of sales) {
+    const t = new Date(s.timestamp);
+    if (startOfDay(t).getTime() === key) hours[t.getHours()] += Number(s.total) || 0;
+  }
+  const first = Math.min(9, ...hours.map((v, i) => (v ? i : 24)));
+  const last = Math.max(20, ...hours.map((v, i) => (v ? i : 0)));
+  const shown = hours.slice(first, last + 1);
+  const max = Math.max(...shown, 0);
+  const peakAt = max ? first + shown.indexOf(max) : -1;
+  const hourLabel = (hh) => `${hh % 12 || 12}${hh < 12 ? 'ص' : 'م'}`;
+
+  const bars = el('div.pulse__bars', { role: 'img', 'aria-label': max ? `ذروة البيع الساعة ${hourLabel(peakAt)}` : 'لا مبيعات بعد' });
+  shown.forEach((v, i) => {
+    const hgt = max ? Math.max(8, Math.round((v / max) * 100)) : 8;
+    bars.appendChild(el(`span${first + i === peakAt ? '.is-peak' : ''}`, { style: `--h:${hgt}%;animation-delay:${i * 35}ms`, title: `${hourLabel(first + i)}: ${numInt(v)}` }));
+  });
+
+  host.appendChild(
+    el(
+      'section.card.pulse',
+      {},
+      el('div.pulse__head', {}, el('h3', { text: 'نبض اليوم' }), max ? el('span', { text: `الذروة ${hourLabel(peakAt)}` }) : null),
+      bars,
+      el('div.pulse__axis', {}, el('span', { text: hourLabel(first) }), el('span', { text: hourLabel(Math.round((first + last) / 2)) }), el('span', { text: hourLabel(last) }))
+    )
+  );
+
+  // best sellers of the last 7 days, as overlapping swatches
+  const week = salesBetween(sales, startOfDay(addDays(new Date(), -6)), new Date());
+  const top = bestSellers(week, 3);
+  const byId = new Map(products.map((p) => [p.id, p]));
+  const hex = new Map((settings.colors || []).map((c) => [c.name, c.hex]));
+  const units = top.reduce((t, x) => t + x.qty, 0);
+
+  const swatches = el('div.best__swatches');
+  top.forEach((t, i) => {
+    const p = byId.get(t.productId);
+    const color = hex.get(p?.variants?.[0]?.color) || '#5a2a33';
+    const sw = el('span.best__sw', { style: `--c:${color};z-index:${3 - i}`, title: t.name });
+    if (p?.image) sw.appendChild(el('img', { src: p.image, alt: '' }));
+    else sw.appendChild(fromHTML(icon('shirt', 20)));
+    swatches.appendChild(sw);
+  });
+
+  host.appendChild(
+    el(
+      'section.card.best',
+      { role: 'button', tabindex: '0', onClick: () => navigate('reports') },
+      el('h3', { text: 'الأكثر طلباً' }),
+      top.length ? swatches : el('p.tiny.muted', { text: 'لسا ما في مبيعات هالأسبوع' }),
+      top.length ? el('p.best__line', { text: `${top[0].name}` }) : null,
+      top.length ? el('p.tiny.muted', { text: `${numInt(units)} قطعة انباعت هالأسبوع` }) : null
     )
   );
 }
 
-/* --- stat cards ---------------------------------------------------- */
-function renderStats(root, sales, products, settings) {
-  const host = root.querySelector('#dash-stats');
+/* --- three small figures ---------------------------------------------- */
+function renderMini(root, sales, settings, refresh) {
+  const host = root.querySelector('#dash-mini');
   clear(host);
   const cur = settings.currency;
-
-  // Every tile describes a different slice of the day, and each one opens that
-  // slice — a stat you cannot act on is just decoration.
-  const day = viewDate;
-  const daySales = salesOn(sales, day);
-  const prevSales = salesOn(sales, addDays(day, -1));
-
-  const revDay = revenue(daySales);
-  const revPrev = revenue(prevSales);
-  const change = pctChange(revDay, revPrev);
-
-  const threshold = Number(settings.lowStockThreshold) || 5;
-  const lowList = lowStockProducts(products, threshold);
-  const stockQty = products.reduce((t, p) => t + stockOf(p), 0);
-  const label = isToday(day) ? 'اليوم' : fmtDate(day);
-
-  const refresh = () => {
-    const r = document.getElementById('screen-dashboard');
-    if (r && r.isConnected) boot(r);
-  };
-
-  const cards = [
-    {
-      label: `مبيعات ${label}`,
-      value: revDay,
-      money: true,
-      icon: 'trendingUp',
-      tone: '',
-      // the badge carries the number only; "عن اليوم السابق" is its own line
-      // underneath, so a caption is never welded to a figure
-      foot:
-        change === null
-          ? el('span.delta.delta--flat', { text: 'أول يوم' })
-          : el(
-              `span.delta.delta--${change >= 0 ? 'up' : 'down'}`,
-              {},
-              fromHTML(icon(change >= 0 ? 'trendingUp' : 'trendingDown')),
-              el('span', { text: `${change >= 0 ? '+' : ''}${change.toFixed(1)}%` })
-            ),
-      note: 'عن اليوم السابق',
-      extra: `${orderCount(daySales)} عملية بيع`,
-      onClick: () => openDayInvoices(daySales, day, cur, refresh),
-    },
-    {
-      label: `فواتير ${label}`,
-      value: orderCount(daySales),
-      icon: 'receipt',
-      tone: 'brass',
-      // `html`, not `text`: moneyHTML returns markup with a currency chip.
-      foot: el('span', { html: `إجمالي ${moneyHTML(revDay, cur)}` }),
-      extra: `متوسط السلة ${moneyHTML(avgBasket(daySales), cur)}`,
-      onClick: () => openDayInvoices(daySales, day, cur, refresh),
-    },
-    {
-      label: 'تنبيهات النواقص',
-      value: lowList.length,
-      unit: 'منتج',
-      icon: 'alert',
-      tone: 'danger',
-      pulse: lowList.length > 0,
-      foot: lowList.length
-        ? el('span', { text: `الحد الأدنى ${threshold} قطع` })
-        : el('span.delta.delta--up', { text: 'المخزون سليم' }),
-      extra: `${products.length} منتج`,
-      onClick: () => navigate('products'),
-    },
-    {
-      label: 'إجمالي المخزون',
-      value: stockQty,
-      unit: 'قطعة',
-      icon: 'package',
-      tone: 'emerald',
-      foot: el('span', { text: `${products.length} منتج` }),
-      extra: `${products.filter((p) => stockOf(p) === 0).length} نفدت`,
-      onClick: () => navigate('products'),
-    },
+  const daySales = salesOn(sales, viewDate);
+  const items = [
+    ['فواتير', orderCount(daySales), false],
+    ['متوسط الفاتورة', avgBasket(daySales), true],
+    ['ربح', profit(daySales), true],
   ];
+  for (const [label, value] of items) {
+    const v = el('b.dash-mini__v', { text: '0' });
+    host.appendChild(
+      el(
+        'button.card.dash-mini__i',
+        { type: 'button', onClick: () => openDayInvoices(daySales, viewDate, cur, refresh) },
+        el('span', { text: label }),
+        v
+      )
+    );
+    countUp(v, Math.round(value), { duration: 800 });
+  }
+}
 
-  cards.forEach((c) => {
-    const node = el(
-      `div.stat${c.pulse ? '.pulse-soft' : ''}`,
-      c.onClick
-        ? {
-            role: 'button',
-            tabindex: '0',
-            title: 'اضغط للتفاصيل',
-            onClick: c.onClick,
-            onkeydown: (e) => (e.key === 'Enter' || e.key === ' ') && c.onClick(),
-          }
-        : {}
-    );
-    node.appendChild(
+/* --- stock line --------------------------------------------------------- */
+function renderStock(root, products, settings) {
+  const host = root.querySelector('#dash-stock');
+  clear(host);
+  const threshold = Number(settings.lowStockThreshold) || 5;
+  const low = lowStockProducts(products, threshold);
+  const pieces = products.reduce((t, p) => t + stockOf(p), 0);
+
+  if (low.length) {
+    const first = low[0];
+    host.appendChild(
       el(
-        'div.stat__top',
+        'div.card.stock-line.stock-line--low',
         {},
-        el(`div.stat__icon${c.tone ? '.stat__icon--' + c.tone : ''}`, {}, fromHTML(icon(c.icon))),
-        el('div.stat__label', { text: c.label })
+        el('span.stock-line__ico', {}, fromHTML(icon('alert', 20))),
+        el(
+          'button.stock-line__txt',
+          { type: 'button', onClick: () => navigate('products') },
+          el('b', { text: first.stock === 0 ? `${first.product.name} خلص` : `${first.product.name} باقي منه ${numInt(first.stock)}` }),
+          el('span', { text: low.length > 1 ? `و${numInt(low.length - 1)} أصناف غيره قربت تخلص · ${numInt(pieces)} قطعة بالمخزن` : `${numInt(pieces)} قطعة بالمخزن` })
+        ),
+        el('button.stock-line__act', {
+          type: 'button',
+          text: 'جدّد',
+          onClick: () => openRestockPicker({ onDone: () => boot(document.getElementById('screen-dashboard')) }),
+        })
       )
     );
-    // The unit belongs to the figure it measures, so it sits inside the value
-    // field next to the number — not in the footer, where two other lines would
-    // separate "584" from "قطعة" and make it read as a sentence of its own.
-    // `unit` names a plain count; `money` falls back to the shop's currency.
-    const unit = c.unit || (c.money ? cur : '');
-    node.appendChild(
-      el('div.stat__value', {}, el('span', { 'data-count': String(c.value), text: '0' }), unit ? el('small', { text: unit }) : null)
-    );
-    // One line per field: the primary badge, then its caption, then the
-    // secondary figure. `html` on extra because "متوسط السلة" is built with
-    // moneyHTML(); every value here is app-generated (counts and money), never
-    // user input.
-    node.appendChild(
+  } else {
+    host.appendChild(
       el(
-        'div.stat__foot',
-        {},
-        c.foot,
-        c.note ? el('span.stat__note', { text: c.note }) : null,
-        c.extra ? el('span.stat__extra', { html: c.extra }) : null
+        'button.card.stock-line',
+        { type: 'button', onClick: () => navigate('products') },
+        el('span.stock-line__ico.stock-line__ico--ok', {}, fromHTML(icon('package', 20))),
+        el('span.stock-line__txt', {}, el('b', { text: `${numInt(pieces)} قطعة بالمخزن` }), el('span', { text: `${numInt(products.length)} صنف · ولا صنف ناقص` }))
       )
     );
-    if (c.onClick) node.classList.add('stat--tap');
-    host.appendChild(node);
-    const target = node.querySelector('[data-count]');
-    countUp(target, c.value, { duration: 900 });
-  });
+  }
 }
 
 /* --- the selected day's invoices, on the home screen ---------------- */
@@ -532,23 +603,18 @@ function openDayInvoices(daySales, day, cur, refresh) {
 function renderQuick(root) {
   const host = root.querySelector('#dash-quick');
   clear(host);
-  // Every action carries a tone so the row does not read as five identical grey
-  // slabs directly under four grey stat tiles.
   const actions = [
-    { label: 'بيع جديد', icon: 'cart', to: 'pos', cls: 'quick--primary', onClick: null },
-    // Opens the real restock flow: pick the product, then the variant, price,
-    // supplier and date. It is a purchase, so it also debits the store balance.
-    { label: 'تجديد الكمية', icon: 'package', to: null, cls: 'quick--emerald', onClick: () => openRestockPicker({ onDone: () => boot(document.getElementById('screen-dashboard')) }) },
-    { label: 'إضافة منتج', icon: 'plus', to: 'product/new', cls: 'quick--brass', onClick: null },
-    { label: 'مورد جديد', icon: 'truck', to: 'suppliers', cls: 'quick--info', onClick: null },
-    { label: 'التقارير', icon: 'chart', to: 'reports', cls: 'quick--primary', onClick: null },
+    { label: 'بيع', icon: 'bag', to: 'pos', main: true },
+    { label: 'تجديد كمية', icon: 'layers', onClick: () => openRestockPicker({ onDone: () => boot(document.getElementById('screen-dashboard')) }) },
+    { label: 'صنف جديد', icon: 'plus', to: 'product/new' },
+    { label: 'الموردون', icon: 'truck', to: 'suppliers' },
   ];
   actions.forEach((a) =>
     host.appendChild(
       el(
-        `button.quick.${a.cls}`,
+        `button.dash-quick__i${a.main ? '.is-main' : ''}`,
         { type: 'button', onClick: () => (a.onClick ? a.onClick() : navigate(a.to)) },
-        el('span.quick__ico', {}, fromHTML(icon(a.icon))),
+        el('span.dash-quick__ico', {}, fromHTML(icon(a.icon, 22))),
         el('span', { text: a.label })
       )
     )
@@ -585,7 +651,7 @@ function drawTrend(root, sales, cur) {
     labels: series.labels,
     values: series.values,
     currency: cur,
-    color: '#6b1d2f',
+    color: '#ff1f3d',
   });
 }
 

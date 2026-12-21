@@ -45,8 +45,8 @@ export function render() {
 
   root.appendChild(
     pageHead({
-      title: 'المنتجات',
-      sub: 'إدارة المخزون والأسعار والمقاسات',
+      title: 'المخزن',
+      sub: ' ',
       badge: el('span.count', { id: 'products-count', text: '…' }),
     })
   );
@@ -133,7 +133,7 @@ export function render() {
     el('span', { text: 'إضافة بضاعة جديدة' })
   );
 
-  root.appendChild(el('div.stat-grid.stat-grid--inv', { id: 'inv-stats' }));
+  root.appendChild(el('section.vit', { id: 'inv-stats' }));
   root.appendChild(
     el(
       'div.products-toolbar',
@@ -210,44 +210,95 @@ function renderInvStats(root) {
   clear(host);
 
   const threshold = Number(cache.settings?.lowStockThreshold) || 5;
-  const pieces = cache.products.reduce((t, p) => t + stockOf(p), 0);
-  // "قارب على النفاد" is the near-out band only: things that still have stock
-  // but sit at or below the existing threshold. A fully empty product is a
-  // different state and already carries its "نفدت" badge on the card.
-  const low = lowStockProducts(cache.products, threshold).filter((x) => x.stock > 0);
+  const products = cache.products;
+  const pieces = products.reduce((t, p) => t + stockOf(p), 0);
+  const value = products.reduce(
+    (t, p) => t + (p.variants || []).reduce((u, v) => u + (Number(v.quantity) || 0) * (Number(v.costPrice ?? p.costPrice) || 0), 0),
+    0
+  );
+  const low = lowStockProducts(products, threshold);
+  const cur = cache.settings?.currency || 'ILS';
 
-  const tile = (label, value, unit, iconName, tone, onClick) => {
-    const node = el(
-      `div.stat.stat--slim${onClick ? '.stat--tap' : ''}`,
-      onClick
-        ? {
-            role: 'button',
-            tabindex: '0',
-            title: label,
-            onClick,
-            onkeydown: (e) => (e.key === 'Enter' || e.key === ' ') && onClick(),
-          }
-        : {}
-    );
-    node.appendChild(
+  // the subtitle under the neon title says what is on the shelves
+  const sub = root.querySelector('.page-sub');
+  if (sub) sub.textContent = `${numInt(pieces)} قطعة على الرفوف، قيمتها ${numInt(value)} ${cur === 'ILS' ? 'شيكل' : cur}`;
+  root.querySelector('.page-title > span')?.classList.add('neon');
+
+  // One lit shelf per category (the three fullest). Each pile on a shelf is
+  // one product in its own colour, as tall as its share of the stock.
+  const hex = new Map((cache.settings?.colors || []).map((c) => [c.name, c.hex]));
+  const cats = new Map();
+  for (const p of products) {
+    const k = p.category || 'غير مصنف';
+    if (!cats.has(k)) cats.set(k, []);
+    cats.get(k).push(p);
+  }
+  const shelves = [...cats.entries()]
+    .map(([name, list]) => ({ name, list, qty: list.reduce((t, p) => t + stockOf(p), 0) }))
+    .sort((a, b) => b.qty - a.qty)
+    .slice(0, 3);
+  const maxPile = Math.max(1, ...products.map(stockOf));
+
+  host.appendChild(el('span.vit__wave'));
+  [18, 52].forEach((r, i) => host.appendChild(el('span.vit__cone', { style: `right:${r}%;animation-delay:${-i * 3}s` })));
+  [30, 64].forEach((r) => host.appendChild(el('span.vit__lamp', { style: `right:${r}%` })));
+
+  if (!shelves.length) {
+    host.appendChild(el('p.vit__empty', { text: 'الرفوف فاضية. أضف أول صنف.' }));
+  }
+  let delay = 0;
+  shelves.forEach((sh, si) => {
+    const stacks = el('div.vit__stacks');
+    sh.list
+      .slice()
+      .sort((a, b) => stockOf(b) - stockOf(a))
+      .slice(0, 5)
+      .forEach((p, pi) => {
+        const q = stockOf(p);
+        const folds = q ? Math.max(1, Math.min(6, Math.round((q / maxPile) * 6))) : 0;
+        const c = hex.get(p.variants?.[0]?.color) || '#7a1f30';
+        const stk = el('button.vit__stk', {
+          type: 'button',
+          title: `${p.name}: ${numInt(q)}`,
+          style: `--c:${c};animation-delay:${600 + si * 120 + pi * 60}ms`,
+          onClick: () => navigate(`product/${p.id}`),
+        });
+        for (let f = 0; f < folds; f++) stk.appendChild(el('span.vit__fold', { style: `animation-delay:${delay++ * 40}ms` }));
+        if (!folds) stk.appendChild(el('span.vit__gap'));
+        stacks.appendChild(stk);
+      });
+    const isLow = sh.qty <= threshold;
+    host.appendChild(
       el(
-        'div.stat__top',
+        'div.vit__row',
         {},
-        el(`div.stat__icon.stat__icon--sm${tone ? '.stat__icon--' + tone : ''}`, {}, fromHTML(icon(iconName))),
-        el('div.stat__label', { text: label })
+        el('div.vit__shelf', {}, stacks, el('div.vit__board', {}, el('div.vit__top'), el('div.vit__edge'))),
+        el(
+          `button.vit__tag${isLow ? '.is-low' : ''}`,
+          {
+            type: 'button',
+            onClick: () => {
+              state.category = state.category === sh.name ? 'all' : sh.name;
+              paint();
+            },
+          },
+          el('span', { text: sh.name }),
+          el('b', { text: numInt(sh.qty) })
+        )
       )
     );
-    node.appendChild(
-      el('div.stat__value', {}, el('span', { text: String(value) }), unit ? el('small', { text: unit }) : null)
-    );
-    return node;
-  };
+  });
 
-  host.appendChild(tile('إجمالي القطع', pieces, 'قطعة', 'package', 'emerald', null));
-  host.appendChild(tile('عدد الموديلات', cache.products.length, 'منتج', 'layers', 'brass', null));
-  host.appendChild(
-    tile('قارب على النفاد', low.length, 'منتج', 'alert', 'danger', low.length ? () => openStockFilter(root) : null)
-  );
+  if (low.length) {
+    host.appendChild(
+      el(
+        'button.vit__low',
+        { type: 'button', onClick: () => openStockFilter(root) },
+        fromHTML(icon('alert', 16)),
+        el('span', { text: `${numInt(low.length)} ${low.length === 1 ? 'صنف قرب يخلص' : 'أصناف قربت تخلص'}` })
+      )
+    );
+  }
 }
 
 /** Jumps the list straight to the low / near-out products. */
