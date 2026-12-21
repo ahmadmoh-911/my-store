@@ -734,3 +734,20 @@ input, select, textarea { font-size: max(16px, 1em); }
 html.fx-lite .vit__glow { animation: none; }
 @media (prefers-reduced-motion: reduce) { .vit__glow { animation: none; } }
 .vit__board { margin-top: -2px; }
+
+/* "في تحديث جديد" — sits above the bottom bar, never over the cart button */
+.update-bar {
+  position: fixed; z-index: 90; inset-inline: 12px; bottom: calc(96px + env(safe-area-inset-bottom));
+  display: flex; align-items: center; gap: 10px; max-width: 480px; margin-inline: auto;
+  padding: 10px 10px 10px 14px; border-radius: 18px;
+  background: #1b1416; border: 1px solid rgba(255, 31, 61, 0.35); box-shadow: 0 18px 40px -18px #000;
+  color: #fff; font-size: 14px; font-weight: 600;
+  animation: upd-in 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.update-bar > svg { color: #ff8a98; flex: none; }
+.update-bar > span { flex: 1; }
+.update-bar button:not(.update-bar__x) { height: 36px; padding: 0 14px; border-radius: 999px; background: var(--primary); color: #fff; font-weight: 700; font-size: 13px; }
+.update-bar button:disabled { opacity: 0.6; }
+.update-bar__x { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; color: #b8b8c0; }
+@keyframes upd-in { from { opacity: 0; transform: translateY(16px); } }
+@media (min-width: 900px) { .update-bar { bottom: 20px; } }
