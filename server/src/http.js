@@ -165,6 +165,7 @@ const ROUTES = Object.freeze([
   { method: 'POST', path: '/api/admin/licenses/:id/reactivate', handler: 'adminReactivateLicense', admin: true },
   { method: 'POST', path: '/api/admin/licenses/:id/revoke', handler: 'adminRevokeLicense', admin: true },
   { method: 'POST', path: '/api/admin/licenses/:id/note', handler: 'adminSetLicenseNote', admin: true },
+  { method: 'POST', path: '/api/admin/licenses/:id/extend', handler: 'adminExtendLicense', admin: true },
   { method: 'GET', path: '/api/admin/licenses/:id/events', handler: 'adminListLicenseEvents', admin: true },
   // One-off move between deployments (see data-porter.js).
   { method: 'GET', path: '/api/admin/data/export', handler: 'dataExport', admin: true },
@@ -1222,6 +1223,9 @@ export function createRequestHandler(deps) {
               });
             }
             result = adminService.setNote(params.id, body.note);
+            break;
+          case 'adminExtendLicense':
+            result = adminService.extend(params.id, body.days);
             break;
           case 'adminListLicenseEvents':
             result = adminService.listEvents(params.id, {

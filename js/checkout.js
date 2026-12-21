@@ -21,7 +21,7 @@
  * failure cannot cost the owner the sale they were in the middle of.
  */
 import { icon } from './icons.js';
-import {
+import { ltr,
   el, fromHTML, clear, moneyHTML, num, fmtDate, dayKeyOf, downloadText,
 } from './utils.js';
 import { printPage, shareText } from './native.js';
@@ -237,7 +237,7 @@ export async function confirmAndCompleteSale() {
 
     await celebrate({
       title: 'تمت عملية البيع',
-      sub: `فاتورة ${sale.receiptNo} · ${moneyHTML(sale.total, cur)}`,
+      sub: `فاتورة ${ltr(sale.receiptNo)} · ${moneyHTML(sale.total, cur)}`,
       ms: 1400,
     });
 
@@ -319,7 +319,7 @@ function receiptEl(sale, settings) {
         text: [settings.address, settings.phone].filter(Boolean).join(' · ') || settings.storeTagline,
       }),
       el('div.receipt__meta', { text: `${fmtDate(sale.timestamp, true)}` }),
-      el('span.receipt__no', { text: `فاتورة ${sale.receiptNo}` })
+      el('span.receipt__no', { text: `فاتورة ${ltr(sale.receiptNo)}` })
     ),
     lines,
     el(
@@ -364,7 +364,7 @@ export function showReceipt(sale, settings) {
   // `m` is captured by the foot handlers, which only ever run after openModal
   // has returned — so the binding is always initialised by the time it is read.
   const m = openModal({
-    title: `تمت العملية ${sale.receiptNo}`,
+    title: `تمت العملية ${ltr(sale.receiptNo)}`,
     body,
     onClose: () => {},
     foot: [

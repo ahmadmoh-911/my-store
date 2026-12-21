@@ -481,9 +481,10 @@ export function openRestockPicker({ onDone } = {}) {
     listProducts().then((products) => {
       if (!listHost.isConnected) return;
       clear(listHost);
-      const rows = products.filter(
-        (p) => !q || [p.name, p.sku, p.category].some((v) => v && String(v).toLowerCase().includes(q))
-      );
+      // What is running out first: that is what the owner came here to refill.
+      const rows = products
+        .filter((p) => !q || [p.name, p.sku, p.category].some((v) => v && String(v).toLowerCase().includes(q)))
+        .sort((a, b) => stockOf(a) - stockOf(b));
       if (!rows.length) {
         listHost.appendChild(
           emptyState({

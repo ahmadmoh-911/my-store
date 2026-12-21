@@ -250,7 +250,7 @@ function renderHero(root, sales, settings, refresh) {
   });
   figure.appendChild(rollNumber(rev));
   figure.appendChild(el('small', { text: cur === 'ILS' ? '₪' : cur }));
-  if (change !== null) {
+  if (change !== null && prev > 0) {
     figure.appendChild(
       el(
         `span.delta.delta--${change >= 0 ? 'up' : 'down'}`,

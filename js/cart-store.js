@@ -42,6 +42,45 @@ let lastSale = null;
 
 const listeners = new Set();
 
+/* ------------------------------------------------------------------ *
+ * Survives a reload
+ * ------------------------------------------------------------------
+ * The cart used to live only in memory, so an update, a crash or the
+ * phone killing the app in the background emptied a sale half-way through.
+ * It is mirrored to localStorage on every change and read back at start.
+ * Stock is still checked again at checkout, and a cart older than a day is
+ * dropped rather than revived.
+ */
+const CART_KEY = 'storehub.cart.v1';
+const CART_MAX_AGE = 24 * 60 * 60 * 1000;
+
+function saveCart() {
+  try {
+    if (!cart.length) localStorage.removeItem(CART_KEY);
+    else localStorage.setItem(CART_KEY, JSON.stringify({ at: Date.now(), cart, discount, priceIncrease, paymentMethod }));
+  } catch {
+    /* private mode or full storage: the cart still works, it just won't survive a reload */
+  }
+}
+
+(function restoreCart() {
+  try {
+    const raw = typeof localStorage !== 'undefined' && localStorage.getItem(CART_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (!saved || Date.now() - Number(saved.at) > CART_MAX_AGE || !Array.isArray(saved.cart)) {
+      localStorage.removeItem(CART_KEY);
+      return;
+    }
+    cart.push(...saved.cart.filter((l) => l && l.productId && Number(l.qty) > 0));
+    if (saved.discount && typeof saved.discount === 'object') Object.assign(discount, saved.discount);
+    if (saved.priceIncrease && typeof saved.priceIncrease === 'object') Object.assign(priceIncrease, saved.priceIncrease);
+    if (typeof saved.paymentMethod === 'string') paymentMethod = saved.paymentMethod;
+  } catch {
+    /* a damaged copy is simply ignored */
+  }
+})();
+
 /** Subscribe to cart changes. Returns an unsubscribe function. */
 export function subscribe(fn) {
   listeners.add(fn);
@@ -53,6 +92,7 @@ export function subscribe(fn) {
  * to a fresh addition than to an edit — the sticky bar peeks open on 'added'.
  */
 export function emit(reason = '') {
+  saveCart();
   for (const fn of listeners) {
     try {
       fn(reason);

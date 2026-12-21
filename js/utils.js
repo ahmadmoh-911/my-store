@@ -137,12 +137,21 @@ export function numInt(n) {
 }
 
 export function money(n, currency = 'ILS') {
-  return `${num(n)} ${currency}`;
+  return `${num(n)} ${curSymbol(currency)}`;
 }
 
 /** Markup variant used inside .amount spans. */
 export function moneyHTML(n, currency = 'ILS') {
   return `${num(n)}<span class="cur">${escapeHTML(curSymbol(currency))}</span>`;
+}
+
+/**
+ * Keeps a left-to-right code (an invoice number such as 20261222-0005) in its
+ * own order inside Arabic text. Without it the bidi algorithm shows
+ * "0005-20261222".
+ */
+export function ltr(s) {
+  return s === null || s === undefined || s === '' ? '' : `\u2066${s}\u2069`;
 }
 
 /** How a currency is shown on screen: the shekel as ₪, anything else as its code. */

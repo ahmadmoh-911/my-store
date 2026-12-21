@@ -558,7 +558,7 @@ export function saleRow(sale, currency, onOpen) {
     el(
       'div.inv-card__head',
       {},
-      el('span.inv-card__no', { text: sale.receiptNo || 'فاتورة' }),
+      el('span.inv-card__no', { dir: sale.receiptNo ? 'ltr' : null, text: sale.receiptNo || 'فاتورة' }),
       el(
         'span.inv-card__when',
         {},

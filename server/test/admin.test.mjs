@@ -61,6 +61,7 @@ function stripComments(source) {
   ['POST', '/api/admin/licenses/some-id/reactivate'],
   ['POST', '/api/admin/licenses/some-id/revoke'],
   ['POST', '/api/admin/licenses/some-id/note'],
+  ['POST', '/api/admin/licenses/some-id/extend'],
   ['GET', '/api/admin/licenses/some-id/events'],
 ];
 
@@ -620,6 +621,46 @@ test('ADMIN: an internal note can be set and cleared', async () => {
       body: { note: 'x'.repeat(5000) },
     });
     assert.equal(huge.status, 400);
+  } finally {
+    app.close();
+  }
+});
+
+test('ADMIN: a licence can be extended, and a lapsed one comes back to life', async () => {
+  const app = await createTestAdminApp({ authorizedSubs: [ADMIN_SUB] });
+  try {
+    let headers = app.cookieHeaders(app.signIn(ADMIN_SUB));
+    const DAY = 86400000;
+    const { license } = app.issue({ expiresInDays: 10 });
+    const before = license.expiresAt;
+
+    // still running: the days are added to the current expiry
+    const ext = await request(app, `/api/admin/licenses/${license.id}/extend`, { method: 'POST', headers, body: { days: 30 } });
+    assert.equal(ext.status, 200);
+    assert.equal(ext.body.license.expiresAt, before + 30 * DAY);
+
+    // lapsed: counted from today, and it is active again
+    app.advance(60 * DAY);
+    headers = app.cookieHeaders(app.signIn(ADMIN_SUB)); // the old session has expired too
+    const lapsed = await request(app, '/api/admin/licenses', { method: 'GET', headers });
+    assert.equal(lapsed.body.licenses.find((l) => l.id === license.id).status, 'expired');
+    const back = await request(app, `/api/admin/licenses/${license.id}/extend`, { method: 'POST', headers, body: { days: 365 } });
+    assert.equal(back.status, 200);
+    assert.equal(back.body.license.status, 'active');
+    // from today (10 + 30 days were already used up by the 60-day jump), not from the old date
+    assert.ok(back.body.license.expiresAt >= before + 50 * DAY + 365 * DAY - DAY);
+
+    // nonsense is refused
+    for (const days of [0, -5, 1.5, 'abc', 99999]) {
+      const bad = await request(app, `/api/admin/licenses/${license.id}/extend`, { method: 'POST', headers, body: { days } });
+      assert.equal(bad.status, 400, `days=${days}`);
+    }
+
+    // a permanent licence has nothing to extend; a revoked one stays revoked
+    const { license: forever } = app.issue({});
+    assert.equal((await request(app, `/api/admin/licenses/${forever.id}/extend`, { method: 'POST', headers, body: { days: 30 } })).status, 400);
+    await request(app, `/api/admin/licenses/${license.id}/revoke`, { method: 'POST', headers, body: {} });
+    assert.notEqual((await request(app, `/api/admin/licenses/${license.id}/extend`, { method: 'POST', headers, body: { days: 30 } })).status, 200);
   } finally {
     app.close();
   }

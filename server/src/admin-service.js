@@ -282,6 +282,38 @@ export function createAdminLicenseService({ licenseService, repository, clock, l
   }
 
   /**
+   * Renews a licence by a number of days: from its current expiry when that is
+   * still ahead, from today when it has already lapsed (so the shop gets the
+   * full period it paid for). A permanent licence has nothing to extend, and a
+   * revoked one stays revoked.
+   *
+   * @param {string} id
+   * @param {unknown} days whole days, 1–3650
+   * @returns {object}
+   */
+  function extend(id, days) {
+    const n = Number(days);
+    if (!Number.isInteger(n) || n < 1 || n > 3650) {
+      throw new LicenseError(ERROR_CODES.INVALID_REQUEST, { detail: 'days must be a whole number from 1 to 3650' });
+    }
+    const record = repository.findById(id);
+    if (!record) throw new LicenseError(ERROR_CODES.LICENSE_NOT_FOUND);
+    if (record.status === 'revoked') {
+      throw new LicenseError(ERROR_CODES.LICENSE_REVOKED, { detail: 'a revoked licence cannot be extended; issue a new one' });
+    }
+    if (record.expiresAt === null || record.expiresAt === undefined) {
+      throw new LicenseError(ERROR_CODES.INVALID_REQUEST, { detail: 'this licence never expires' });
+    }
+    const now = serverNow();
+    const from = Math.max(now, Number(record.expiresAt));
+    const expiresAt = from + n * 24 * 60 * 60 * 1000;
+    repository.setExpiry(id, expiresAt);
+    repository.recordEvent({ licenseId: id, event: 'extended', detail: `+${n}d` });
+    log(`admin extended licence ${id} by ${n} days`);
+    return { license: adminLicenseView({ ...record, expiresAt }, now) };
+  }
+
+  /**
    * Reads the state-change trail. Metadata only — the events are timestamps,
    * install ids and short reasons, never licence codes or session material.
    *
@@ -306,6 +338,7 @@ export function createAdminLicenseService({ licenseService, repository, clock, l
     reactivate,
     revoke,
     setNote,
+    extend,
     listEvents,
     serverNow,
   };
