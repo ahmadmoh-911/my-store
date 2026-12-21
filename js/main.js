@@ -545,8 +545,30 @@ function applyEffectsTier() {
   if (effectsTier() === 'lite') document.documentElement.classList.add('fx-lite');
 }
 
+/**
+ * An app does not zoom. The viewport tag forbids it, but Safari on iPhone
+ * ignores that, so its pinch gesture and double-tap zoom are cancelled here.
+ * Inputs are 16px or larger (css), so focusing one never zooms either.
+ */
+function lockZoom() {
+  const stop = (e) => e.preventDefault();
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach((t) => document.addEventListener(t, stop, { passive: false }));
+  document.addEventListener('touchmove', (e) => { if (e.touches && e.touches.length > 1) e.preventDefault(); }, { passive: false });
+  let lastTap = 0;
+  document.addEventListener(
+    'touchend',
+    (e) => {
+      const now = Date.now();
+      if (now - lastTap < 300 && !e.target.closest('input, textarea, select')) e.preventDefault();
+      lastTap = now;
+    },
+    { passive: false }
+  );
+}
+
 async function boot() {
   applyEffectsTier();
+  lockZoom();
   mountEmber();
   const splash = document.getElementById('boot');
   const shell = document.getElementById('shell');

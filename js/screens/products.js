@@ -240,33 +240,51 @@ function renderInvStats(root) {
   const maxPile = Math.max(1, ...products.map(stockOf));
 
   host.appendChild(el('span.vit__wave'));
-  [18, 52].forEach((r, i) => host.appendChild(el('span.vit__cone', { style: `right:${r}%;animation-delay:${-i * 3}s` })));
-  [30, 64].forEach((r) => host.appendChild(el('span.vit__lamp', { style: `right:${r}%` })));
+  [22, 66].forEach((r, i) => host.appendChild(el('span.vit__glow', { style: `right:${r}%;animation-delay:${-i * 4}s` })));
 
   if (!shelves.length) {
     host.appendChild(el('p.vit__empty', { text: 'الرفوف فاضية. أضف أول صنف.' }));
   }
   let delay = 0;
   shelves.forEach((sh, si) => {
-    const stacks = el('div.vit__stacks');
-    sh.list
-      .slice()
-      .sort((a, b) => stockOf(b) - stockOf(a))
-      .slice(0, 5)
-      .forEach((p, pi) => {
-        const q = stockOf(p);
-        const folds = q ? Math.max(1, Math.min(6, Math.round((q / maxPile) * 6))) : 0;
-        const c = hex.get(p.variants?.[0]?.color) || '#7a1f30';
-        const stk = el('button.vit__stk', {
-          type: 'button',
-          title: `${p.name}: ${numInt(q)}`,
-          style: `--c:${c};animation-delay:${600 + si * 120 + pi * 60}ms`,
-          onClick: () => navigate(`product/${p.id}`),
-        });
-        for (let f = 0; f < folds; f++) stk.appendChild(el('span.vit__fold', { style: `animation-delay:${delay++ * 40}ms` }));
-        if (!folds) stk.appendChild(el('span.vit__gap'));
-        stacks.appendChild(stk);
+    // Every product of the category gets a pile, as many as fit: piles
+    // narrow as the shelf fills (CSS), and past ten the rest are counted on
+    // a "+N" tag that opens the category.
+    const MAX_PILES = 10;
+    const sorted = sh.list.slice().sort((a, b) => stockOf(b) - stockOf(a));
+    const stacks = el('div.vit__stacks', { style: `--n:${Math.min(sorted.length, MAX_PILES)}` });
+    sorted.slice(0, MAX_PILES).forEach((p, pi) => {
+      const q = stockOf(p);
+      const folds = q ? Math.max(1, Math.min(6, Math.round((q / maxPile) * 6))) : 0;
+      const c = hex.get(p.variants?.[0]?.color) || '#7a1f30';
+      const stk = el('button.vit__stk', {
+        type: 'button',
+        title: `${p.name}: ${numInt(q)}`,
+        'aria-label': `${p.name}: ${numInt(q)} قطعة`,
+        style: `--c:${c};animation-delay:${500 + si * 120 + pi * 50}ms`,
+        onClick: () => navigate(`product/${p.id}/view`),
       });
+      for (let f = 0; f < folds; f++) {
+        // a hand-folded pile is never perfectly straight
+        const o = ((p.id.charCodeAt(f % p.id.length) + f) % 3) - 1;
+        stk.appendChild(el('span.vit__fold', { style: `--o:${o};animation-delay:${delay++ * 35}ms` }));
+      }
+      if (!folds) stk.appendChild(el('span.vit__gap'));
+      stacks.appendChild(stk);
+    });
+    if (sorted.length > MAX_PILES) {
+      stacks.appendChild(
+        el('button.vit__more', {
+          type: 'button',
+          text: `+${numInt(sorted.length - MAX_PILES)}`,
+          'aria-label': `${numInt(sorted.length - MAX_PILES)} أصناف غيرها`,
+          onClick: () => {
+            state.category = sh.name;
+            paint();
+          },
+        })
+      );
+    }
     const isLow = sh.qty <= threshold;
     host.appendChild(
       el(

@@ -141,6 +141,12 @@ function formatDate(ms) {
   }).format(new Date(ms));
 }
 
+/** The day only, for lists: "17 نوفمبر 2027". */
+function formatDay(ms) {
+  if (!ms) return '—';
+  return new Intl.DateTimeFormat('ar', { day: 'numeric', month: 'long', year: 'numeric', numberingSystem: 'latn' }).format(new Date(ms));
+}
+
 /** @param {string|null|undefined} status @returns {HTMLElement} */
 function statusBadge(status) {
   const labels = {
@@ -262,19 +268,16 @@ async function boot() {
 function renderSignedOut() {
   state.admin = null;
   root.replaceChildren(
-    el('div', { class: 'centered-state' }, [
-      el('h1', { text: 'لوحة إدارة Store Hub' }),
-      div('callout info', 'سجّل الدخول بحساب Google المصرّح لك بإدارة التراخيص.'),
+    el('div', { class: 'centered-state signin' }, [
+      el('img', { class: 'signin-logo', src: '../icons/logo-mark.png', alt: 'ستور هاب' }),
+      el('h1', { text: 'لوحة الإدارة' }),
+      el('p', { class: 'field-hint', text: 'التراخيص وطلبات التفعيل' }),
       el('button', {
-        class: 'btn btn-primary',
+        class: 'btn btn-primary btn-lg',
         type: 'button',
         text: 'تسجيل الدخول عبر Google',
         onclick: startSignIn,
       }),
-      // Say why the button may not work. The backend refuses to name any
-      // administrator while none is configured, and that is a deployment
-      // problem rather than something a retry will fix.
-      div('field-hint', 'إن لم تستطع تسجيل الدخول، فراجع STOREHUB_ADMIN_SUB في إعدادات الخادم.'),
     ]),
   );
 }
@@ -387,12 +390,12 @@ const headerActions = el('div', { class: 'btn-group' });
 function buildShell() {
   const sidebar = el('aside', { class: 'sidebar', id: 'sidebar' }, [
     el('div', { class: 'sidebar-header' }, [
-      el('div', { class: 'sidebar-title' }, [el('span', { text: 'Store Hub' }), el('span', { text: 'الإدارة' })]),
+      el('img', { class: 'sidebar-logo', src: '../icons/logo-mark.png', alt: 'ستور هاب' }),
+      el('div', { class: 'sidebar-title' }, [el('span', { text: 'لوحة الإدارة' })]),
     ]),
     nav,
     el('div', { class: 'sidebar-footer' }, [
-      el('div', { text: 'مسجّل الدخول' }),
-      el('div', { class: 'mono', text: state.admin?.email || state.admin?.googleSub || '—' }),
+      el('div', { class: 'mono who', text: state.admin?.email || state.admin?.googleSub || '—' }),
       el('button', {
         class: 'btn btn-secondary',
         type: 'button',
@@ -542,24 +545,20 @@ async function renderLicenseList() {
     renderLicenseList();
   });
 
-  const rows = state.licenses.map((license) =>
-    el('tr', {}, [
-      el('td', {}, [
-        el('button', {
-          class: 'link-button mono',
-          type: 'button',
-          text: license.id.slice(0, 8),
-          onclick: () => {
-            window.location.hash = `#/licenses/${encodeURIComponent(license.id)}`;
-          },
-        }),
+  const rows = state.licenses.map((license) => {
+    const open = () => {
+      window.location.hash = `#/licenses/${encodeURIComponent(license.id)}`;
+    };
+    return el('tr', { class: 'row-link', tabindex: '0', onclick: open, onkeydown: (e) => e.key === 'Enter' && open() }, [
+      el('td', { class: 'cell-main', 'data-label': 'الترخيص' }, [
+        el('b', { text: license.note || 'بدون ملاحظة' }),
+        el('span', { class: 'mono', text: license.id.slice(0, 8) }),
       ]),
-      el('td', {}, [statusBadge(license.status)]),
-      el('td', { text: formatDate(license.createdAt) }),
-      el('td', { text: formatDate(license.expiresAt) }),
-      el('td', { text: license.linkedAccountId ? license.linkedAccountId.slice(0, 12) : '—' }),
-    ]),
-  );
+      el('td', { 'data-label': 'الحالة' }, [statusBadge(license.status)]),
+      el('td', { 'data-label': 'ينتهي', text: license.expiresAt ? formatDay(license.expiresAt) : 'دائم' }),
+      el('td', { 'data-label': 'أُنشئ', text: formatDay(license.createdAt) }),
+    ]);
+  });
 
   const page = Math.floor(state.offset / state.limit) + 1;
   const pages = Math.max(Math.ceil(state.total / state.limit), 1);
@@ -586,11 +585,10 @@ async function renderLicenseList() {
             el('table', {}, [
               el('thead', {}, [
                 el('tr', {}, [
-                  el('th', { text: 'المعرّف' }),
+                  el('th', { text: 'الترخيص' }),
                   el('th', { text: 'الحالة' }),
-                  el('th', { text: 'تاريخ الإنشاء' }),
-                  el('th', { text: 'تاريخ الانتهاء' }),
-                  el('th', { text: 'الحساب المرتبط' }),
+                  el('th', { text: 'ينتهي' }),
+                  el('th', { text: 'أُنشئ' }),
                 ]),
               ]),
               el('tbody', {}, rows),
@@ -724,25 +722,20 @@ async function renderRequests() {
 
   const newCount = result.requests.filter((r) => r.status === 'new').length;
 
-  const rows = result.requests.map((request) =>
-    el('tr', {}, [
-      el('td', {}, [
-        el('button', {
-          class: 'link-button mono',
-          type: 'button',
-          text: request.id.slice(0, 8),
-          onclick: () => {
-            window.location.hash = `#/requests/${encodeURIComponent(request.id)}`;
-          },
-        }),
+  const rows = result.requests.map((request) => {
+    const open = () => {
+      window.location.hash = `#/requests/${encodeURIComponent(request.id)}`;
+    };
+    return el('tr', { class: 'row-link', tabindex: '0', onclick: open, onkeydown: (e) => e.key === 'Enter' && open() }, [
+      el('td', { class: 'cell-main', 'data-label': 'المتجر' }, [
+        el('b', { text: request.storeName || '—' }),
+        el('span', { text: request.requesterName || '' }),
       ]),
-      el('td', { text: request.storeName }),
-      el('td', { text: request.requesterName }),
-      el('td', {}, [statusBadgeRequest(request.status)]),
-      el('td', { text: formatDate(request.createdAt) }),
-      el('td', { text: request.type === 'activation' ? 'تفعيل' : request.type === 'device_transfer' ? 'نقل جهاز' : request.type === 'license_issue' ? 'مشكلة ترخيص' : 'دعم فني' }),
-    ]),
-  );
+      el('td', { 'data-label': 'النوع', text: request.type === 'activation' ? 'تفعيل' : request.type === 'device_transfer' ? 'نقل جهاز' : request.type === 'license_issue' ? 'مشكلة ترخيص' : 'دعم فني' }),
+      el('td', { 'data-label': 'الحالة' }, [statusBadgeRequest(request.status)]),
+      el('td', { 'data-label': 'التاريخ', text: formatDay(request.createdAt) }),
+    ]);
+  });
 
   contentHost.replaceChildren(
     el('div', { class: 'card' }, [
@@ -763,12 +756,10 @@ async function renderRequests() {
             el('table', {}, [
               el('thead', {}, [
                 el('tr', {}, [
-                  el('th', { text: 'المعرّف' }),
-                  el('th', { text: 'اسم المتجر' }),
-                  el('th', { text: 'طالب الطلب' }),
+                  el('th', { text: 'المتجر' }),
                   el('th', { text: 'النوع' }),
                   el('th', { text: 'الحالة' }),
-                  el('th', { text: 'تاريخ الإنشاء' }),
+                  el('th', { text: 'التاريخ' }),
                 ]),
               ]),
               el('tbody', {}, rows),
