@@ -352,3 +352,6 @@
   color: var(--ink-2);
 }
 .refund-due b { font-size: 24px; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
+
+/* the price box says what it is */
+.inv-price-wrap { display: grid; gap: 2px; font-size: 10px; font-weight: 700; color: var(--ink-3); }

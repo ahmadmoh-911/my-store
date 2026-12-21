@@ -111,7 +111,10 @@ export function openInvoiceSheet(sale, opts = {}) {
     const t = totalsOf(draft.items, draft.discountType, draft.discountValue, draft.priceIncrease);
 
     if (!editing) body.appendChild(readOnly(t));
-    else body.appendChild(editor(t));
+    else {
+      body.appendChild(editor(t));
+      refreshTotalsOnly(); // the total is on screen before anything is typed
+    }
 
     if (editing) {
       foot.appendChild(
@@ -187,7 +190,7 @@ export function openInvoiceSheet(sale, opts = {}) {
         el(
           'div.inv-head__facts',
           {},
-          el('span.inv-head__fact', {}, fromHTML(icon('receipt')), el('span', { text: fmtDate(when, true) })),
+          el('span.inv-head__fact', {}, fromHTML(icon('receipt')), el('span', { text: fmtDate(when) })),
           el('span.inv-head__fact', {}, fromHTML(icon('clock')), el('span', { text: fmtTime(when) })),
           el('span.inv-head__fact', {}, fromHTML(icon('cash')), el('span', { text: payLabel }))
         )
@@ -283,7 +286,7 @@ export function openInvoiceSheet(sale, opts = {}) {
             el('span.inv-qty__n', { text: String(it.qty) }),
             el('button.cb-qty', { type: 'button', 'aria-label': 'زيادة', onClick: () => setQty(idx, it.qty + 1) }, fromHTML(icon('plus')))
           ),
-          el('input.inv-price', {
+          el('label.inv-price-wrap', {}, el('span', { text: 'السعر' }), el('input.inv-price', {
             type: 'number',
             step: '0.01',
             min: '0',
@@ -294,7 +297,7 @@ export function openInvoiceSheet(sale, opts = {}) {
             // A refused value is shown as refused: an empty box, not a minus
             // sign the owner has to spot and delete themselves.
             onBlur: (e) => { e.target.value = String(nonNeg(e.target.value)); },
-          }),
+          })),
           el('div.inv-item__sum', { title: 'مجموع السطر', html: moneyHTML(it.qty * it.price, currency) }),
           el('button.inv-item__x', {
             type: 'button',

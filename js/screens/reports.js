@@ -343,7 +343,7 @@ async function paint(screenRoot) {
               ? `آخر ${values.length} يوم من ${span} · ${unitsSold(sales)} قطعة مباعة`
               : `${span} يوم · ${unitsSold(sales)} قطعة مباعة`,
         }),
-        el('span', { text: `خصومات ${num(discountGiven(sales))} ${cur}` })
+        el('span', { text: `خصومات ${num(discountGiven(sales))} ${cur === 'ILS' ? '₪' : cur}` })
       )
     )
   );

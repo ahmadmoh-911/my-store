@@ -37,7 +37,7 @@ function variantRows(product) {
 }
 
 const label = (size, color) =>
-  [size || 'مقاس واحد', color || 'بدون لون'].filter(Boolean).join(' · ');
+  [size, color].filter(Boolean).join(' · ') || 'الكمية';
 
 const money = (n) => moneyHTML(n, 'ILS');
 
@@ -99,7 +99,7 @@ export function openRestockSheet(product, { onDone } = {}) {
           paintVariants();
         },
       });
-      sizeSelect.appendChild(el('option', { value: '', text: '—', selected: r.size === '' }));
+      sizeSelect.appendChild(el('option', { value: '', text: 'المقاس', selected: r.size === '' }));
       sizeColorOptions.sizes.forEach((s) => sizeSelect.appendChild(el('option', { value: s, text: s, selected: r.size === s })));
 
       const colorSelect = el('select.select.color-select', {
@@ -109,7 +109,7 @@ export function openRestockSheet(product, { onDone } = {}) {
           paintVariants();
         },
       });
-      colorSelect.appendChild(el('option', { value: '', text: '—', selected: r.color === '' }));
+      colorSelect.appendChild(el('option', { value: '', text: 'اللون', selected: r.color === '' }));
       sizeColorOptions.colors.forEach((c) => colorSelect.appendChild(el('option', { value: c, text: c, selected: r.color === c })));
 
       const qtyInput = el('input.input.qty-input', {
@@ -145,7 +145,7 @@ export function openRestockSheet(product, { onDone } = {}) {
               // to. Only a new row asks which size and colour it is.
               r.isNew ? sizeSelect : null,
               r.isNew ? colorSelect : null,
-              r.isNew ? removeBtn : el('b', { text: r.size || r.color ? label(r.size, r.color) : 'الكمية' })
+              r.isNew ? removeBtn : el('b', { text: label(r.size, r.color) })
             ),
             el('div.restock__rowmeta', { text: r.isNew ? 'جديد' : `عندك هلأ: ${r.current}` })
           ),

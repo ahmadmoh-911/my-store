@@ -22,7 +22,7 @@
  */
 import { icon } from './icons.js';
 import { ltr,
-  el, fromHTML, clear, moneyHTML, num, fmtDate, dayKeyOf, downloadText,
+  el, fromHTML, clear, moneyHTML, curSymbol, num, fmtDate, dayKeyOf, downloadText,
 } from './utils.js';
 import { printPage, shareText } from './native.js';
 import { createSale, listProducts, listSales, getSettings, variantStock, getStockBatches } from './db.js';
@@ -411,7 +411,7 @@ export function showReceipt(sale, settings) {
 }
 
 function receiptText(sale, settings) {
-  const cur = settings.currency;
+  const cur = curSymbol(settings.currency);
   const L = [];
   L.push(settings.storeName);
   L.push(`فاتورة: ${sale.receiptNo}`);

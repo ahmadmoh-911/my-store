@@ -22,6 +22,7 @@ import {
   configureIdentity,
   clearIdentityData,
   saveAuthSession,
+  saveLicenseRecord,
   getLicenseRecord,
 } from '../../js/identity-store.js';
 import { getEntitlement, verifyAndUpdate, ENTITLEMENT_STATE } from '../../js/entitlement.js';

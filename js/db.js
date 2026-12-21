@@ -1905,7 +1905,9 @@ export async function advanceAvailable(supplierId, excludeInvoiceId) {
   const b = supplierBalance(
     s,
     invoices.filter((r) => r.id !== excludeInvoiceId),
-    payments
+    // The bill's own payment leaves with it. Kept, it reads as money we hold for
+    // the supplier, and the edited bill is covered by the same cash twice.
+    payments.filter((p) => !excludeInvoiceId || p.invoiceId !== excludeInvoiceId)
   );
   return round2(Math.max(0, -b.remaining));
 }
@@ -1967,6 +1969,39 @@ export function supplierBalance(supplier, invoices, payments) {
     owed: round2(Math.max(0, remaining)),
     credit: round2(Math.max(0, -remaining)),
   };
+}
+
+/**
+ * What is still owed on each of one supplier's bills, after EVERY payment.
+ *
+ * A bill's own `paid` only knows what moved when it was written down, so paying
+ * the supplier later left it saying "70 left" for ever. Money paid against a
+ * bill counts for that bill; money paid on account, and any excess, goes to the
+ * opening balance and then the oldest bills. The figures always add up to the
+ * balance shown above them.
+ *
+ * @returns {Map<string, number>} bill id → amount left, never negative
+ */
+export function supplierBillsLeft(supplier, invoices, payments) {
+  const bills = (invoices || [])
+    .filter((r) => r.supplierId === supplier.id)
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.createdAt).localeCompare(String(b.createdAt)));
+  const left = new Map(bills.map((r) => [r.id, round2(r.total || 0)]));
+  let pool = 0;
+  for (const p of payments || []) {
+    if (p.supplierId !== supplier.id) continue;
+    const own = left.get(p.invoiceId) || 0;
+    const used = Math.min(own, p.amount || 0);
+    if (used > 0) left.set(p.invoiceId, round2(own - used));
+    pool += (p.amount || 0) - used;
+  }
+  pool = Math.max(0, pool - nonNeg(supplier.openingBalance));
+  for (const r of bills) {
+    const used = Math.min(pool, left.get(r.id));
+    left.set(r.id, round2(left.get(r.id) - used));
+    pool -= used;
+  }
+  return left;
 }
 
 /** Ledger for every supplier at once — one pass instead of N filtered scans. */

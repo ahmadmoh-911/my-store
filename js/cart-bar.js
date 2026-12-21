@@ -532,6 +532,15 @@ export function mountCartBar() {
   scrim = el('div.cb-scrim', { id: 'cart-scrim', onClick: () => setOpen(false) });
   document.body.append(scrim, panel, bar);
 
+  // The basket peeks open after a piece is added and folds by itself. Once the
+  // owner touches it they are using it, so it stays until they close it.
+  const keepOpen = () => {
+    clearTimeout(peekTimer);
+    peekTimer = null;
+  };
+  panel.addEventListener('pointerdown', keepOpen);
+  panel.addEventListener('focusin', keepOpen);
+
   // One subscription for everything: an 'added' peeks the basket open, any
   // other edit just repaints. Guarded by emit() so one bad frame cannot leave
   // the bar half-painted.

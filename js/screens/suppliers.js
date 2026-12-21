@@ -11,18 +11,32 @@
  */
 import { icon } from '../icons.js';
 import {
-  el, fromHTML, clear, escapeHTML, moneyHTML, num, debounce, initials, fmtDate, sum, isoDate,
+  el, fromHTML, clear, escapeHTML, moneyHTML, money, curSymbol, num, debounce, initials, fmtDate, sum, isoDate,
 } from '../utils.js';
 import {
   listSuppliers, saveSupplier, deleteSupplier,
   listSupplierInvoices, createSupplierInvoice, deleteSupplierInvoice,
-  listSupplierPayments, createSupplierPayment,
-  allSupplierBalances, supplierBalance, advanceAvailable, getSettings, PAYMENT_METHODS,
+  listSupplierPayments, createSupplierPayment, deleteSupplierPayment,
+  allSupplierBalances, supplierBalance, supplierBillsLeft, advanceAvailable, getSettings, PAYMENT_METHODS,
 } from '../db.js';
 import {
   pageHead, emptyState, openModal, confirmDialog, toast, sectionTitle, loadingRow,
 } from '../components.js';
 import { navigate } from '../router.js';
+
+/** A save that ignores further taps until the first one has finished. */
+function once(fn) {
+  let running = false;
+  return async () => {
+    if (running) return;
+    running = true;
+    try {
+      await fn();
+    } finally {
+      running = false;
+    }
+  };
+}
 
 export function render(params = []) {
   const id = params[0] && !['new', 'add'].includes(params[0]) ? params[0] : null;
@@ -306,6 +320,7 @@ function renderDetail(id) {
     }
 
     const b = supplierBalance(s, invoices, payments);
+    const billsLeft = supplierBillsLeft(s, invoices, payments);
     const cur = settings.currency;
     const mine = invoices.filter((i) => i.supplierId === id).sort((a, b2) => b2.date.localeCompare(a.date));
     const paid = payments.filter((p) => p.supplierId === id).sort((a, b2) => b2.date.localeCompare(a.date));
@@ -380,7 +395,8 @@ function renderDetail(id) {
         // row looked tappable and did nothing when tapped — which is exactly
         // how "the invoice section does not respond" reads. edit/delete keep
         // their own buttons and stopPropagation so they do not double-fire.
-        const open = () => viewInvoice(inv, cur);
+        const left = billsLeft.get(inv.id) || 0;
+        const open = () => viewInvoice(inv, cur, left);
         const row = el(
           'div.row.row--tap.fade-up',
           {
@@ -400,7 +416,7 @@ function renderDetail(id) {
             'div.row__main',
             {},
             el('div.row__title', { text: inv.invoiceNo ? `فاتورة ${inv.invoiceNo}` : 'فاتورة شراء' }),
-            el('div.row__sub', { text: `${fmtDate(inv.date, true)} · ${inv.items.length} صنف` }),
+            el('div.row__sub', { text: `${fmtDate(inv.date)} · ${inv.items.length} صنف` }),
             el(
               'div',
               { style: 'display:flex;gap:5px;flex-wrap:wrap;margin-top:6px' },
@@ -415,11 +431,9 @@ function renderDetail(id) {
             el(
               'div',
               { style: 'display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end' },
-              inv.payStatus === 'full'
-                ? el('span.badge.badge--ok', { text: 'مسددة' })
-                : inv.payStatus === 'partial'
-                  ? el('span.badge.badge--low', { text: `متبقي ${num((inv.total || 0) - (inv.paid || 0))}` })
-                  : el('span.badge.badge--muted', { text: 'على الحساب' }),
+              left > 0.004
+                ? el('span.badge.badge--low', { text: `باقي ${money(left, cur)}` })
+                : el('span.badge.badge--ok', { text: 'مدفوعة' }),
               inv.discount > 0 ? el('span.tiny', { style: 'color:var(--success)', text: `خصم ${num(inv.discount)}` }) : null,
               el(
                 'div',
@@ -458,7 +472,7 @@ function renderDetail(id) {
               'div.row__main',
               {},
               el('div.row__title', { text: methodLabel(p.method) }),
-              el('div.row__sub', { text: fmtDate(p.date, true) + (p.note ? ` · ${p.note}` : '') })
+              el('div.row__sub', { text: fmtDate(p.date) + (p.note ? ` · ${p.note}` : '') })
             ),
             el(
               'div.row__end',
@@ -644,13 +658,13 @@ function openStatement(supplier, knownBalance, onDone) {
  * Invoice preview
  * ------------------------------------------------------------------ */
 
-function viewInvoice(inv, cur) {
+function viewInvoice(inv, cur, left) {
   const m = openModal({
     title: inv.invoiceNo ? `فاتورة ${inv.invoiceNo}` : 'فاتورة شراء',
     body: el(
       'div',
       {},
-      el('div.totals__row', {}, el('span', { text: 'التاريخ' }), el('span', { text: fmtDate(inv.date, true) })),
+      el('div.totals__row', {}, el('span', { text: 'التاريخ' }), el('span', { text: fmtDate(inv.date) })),
       inv.note ? el('div.totals__row', {}, el('span', { text: 'ملاحظات' }), el('span', { text: inv.note })) : null,
       el('div.divider'),
       ...inv.items.map((it) =>
@@ -669,8 +683,8 @@ function viewInvoice(inv, cur) {
       el(
         'div.stmt-settle__grid',
         {},
-        el('div.stmt-cell', {}, el('span.tiny.muted', { text: 'المدفوع' }), el('b', { html: moneyHTML(inv.paid || 0, cur) })),
-        el('div.stmt-cell.is-owed', {}, el('span.tiny.muted', { text: 'المتبقي للمورد' }), el('b', { html: moneyHTML((inv.total || 0) - (inv.paid || 0), cur) }))
+        el('div.stmt-cell', {}, el('span.tiny.muted', { text: 'المدفوع' }), el('b', { html: moneyHTML(Math.max(0, (inv.total || 0) - left), cur) })),
+        el('div.stmt-cell.is-owed', {}, el('span.tiny.muted', { text: 'المتبقي للمورد' }), el('b', { html: moneyHTML(left, cur) }))
       )
     ),
     onClose: () => {},
@@ -711,12 +725,12 @@ function openInvoiceEditor(supplier, inv, onDone) {
   // actually moved, and as nothing at all when the whole bill is carried on
   // the supplier's account — which is the same thing as saying "we owe it".
   const PAY_STATUS = [
-    { id: 'carried', label: 'مُرحَّل على رصيد المورد', hint: 'لا يوجد دفع الآن — المبلغ كله يبقى مستحقاً للمورد' },
-    { id: 'partial', label: 'دفعة جزئية', hint: 'ادفع جزءاً الآن والباقي يبقى على الحساب' },
-    { id: 'full', label: 'مدفوعة بالكامل', hint: 'ادفع الفاتورة كاملة الآن' },
+    { id: 'carried', label: 'ما دفعت لسا', hint: 'المبلغ كله بيضل دين عليك للمورد' },
+    { id: 'partial', label: 'دفعت جزء', hint: 'اكتب كم دفعت، والباقي بيضل دين عليك' },
+    { id: 'full', label: 'دفعتها كلها', hint: 'ما بيضل عليك شي من هالفاتورة' },
   ];
   let payStatus = inv?.payStatus || 'carried';
-  let paidInput = el('input.input.input--money', { type: 'number', step: '0.01', min: '0', placeholder: '0', disabled: true });
+  let paidInput = el('input.input.input--money', { type: 'number', step: '0.01', min: '0', inputmode: 'decimal', placeholder: '0', disabled: payStatus !== 'partial' });
   const paidField = el('div.field', { hidden: payStatus !== 'partial' }, el('label.field__label', { text: 'المبلغ المدفوع الآن' }), paidInput);
   const statusHost = el('div.opt-wrap');
   const statusHint = el('p.tiny.muted', { style: 'margin-top:8px' });
@@ -739,16 +753,15 @@ function openInvoiceEditor(supplier, inv, onDone) {
       );
     }
     statusHint.textContent = PAY_STATUS.find((s) => s.id === payStatus)?.hint || '';
-    if (payStatus === 'partial' && !paidInput.value) {
-      paidInput.value = String(Math.round(invoiceTotal() * 100) / 100);
-    }
+    if (payStatus === 'partial') setTimeout(() => paidInput.focus(), 0);
   }
 
   const linesHost = el('div.sup-lines');
   const totalEl = el('div.totals__grand', {}, el('span', { style: 'font-weight:700', text: 'الإجمالي' }), el('span.amount', { html: moneyHTML(0, 'ILS') }));
   const settledEl = el('div.stmt-settle');
   let currency = 'ILS';
-  let lines = [];
+  // A new bill opens with its first line ready to fill in.
+  let lines = inv ? [] : [{ name: '', qty: 1, price: 0 }];
 
   /**
    * What the supplier is already owed in reverse — money we are holding for them.
@@ -760,14 +773,17 @@ function openInvoiceEditor(supplier, inv, onDone) {
   let advance = 0;
   advanceAvailable(supplier.id, inv?.id).then((v) => {
     advance = Math.max(0, Number(v) || 0);
-    if (advance > 0) advanceNote.hidden = false;
+    if (advance > 0) {
+      advanceNote.hidden = false;
+      advanceNote.querySelector('.amount').textContent = money(advance, currency);
+    }
     recalc();
   });
   const advanceNote = el(
     'p.sup-advance-note',
     { hidden: true },
     fromHTML(icon('wallet')),
-    el('span', { html: `الرصيد الدائن الحالي <b class="amount">—</b> سيُخصم تلقائياً من هذه الفاتورة.` })
+    el('span', { html: `دافع للمورد زيادة من قبل <b class="amount"></b>، وبتنخصم لحالها من هالفاتورة.` })
   );
 
   if (inv) {
@@ -775,7 +791,9 @@ function openInvoiceEditor(supplier, inv, onDone) {
     dateInput.value = isoDate(inv.date);
     discountInput.value = inv.discount || '';
     noteInput.value = inv.note || '';
-    paidInput.value = inv.paid || '';
+    // Only the cash. `paid` also holds the credit the bill used, and showing it
+    // here would record that credit as a new payment on the next save.
+    paidInput.value = Math.round(((inv.paid || 0) - (inv.advance || 0)) * 100) / 100 || '';
     lines = inv.items.map((it) => ({ ...it }));
   }
 
@@ -785,12 +803,14 @@ function openInvoiceEditor(supplier, inv, onDone) {
       linesHost.appendChild(el('p.tiny.muted', { text: 'أضف صنفاً واحداً على الأقل.', style: 'padding:10px 0' }));
     }
     lines.forEach((ln, i) => {
+      const sumText = () => `${num(ln.qty || 0)} قطعة × ${num(ln.price || 0)} = ${num((ln.qty || 0) * (ln.price || 0))}`;
+      const sumEl = el('span.tiny.muted', { text: sumText() });
       const name = el('input.input', { type: 'text', value: ln.name, placeholder: 'اسم الصنف', oninput: (e) => { ln.name = e.target.value; } });
       // A refused value empties the box instead of sitting there holding a number the
       // totals do not agree with — the negative is removed where it was typed,
       // not left for the owner to notice later.
-      const qty = el('input.input', { type: 'number', step: '1', min: '1', inputmode: 'numeric', value: ln.qty || 1, style: 'text-align:center', oninput: (e) => { const v = parseInt(e.target.value || '0', 10); ln.qty = Number.isFinite(v) && v > 0 ? v : 0; if (ln.qty === 0 && e.target.value !== '') e.target.value = ''; recalc(); } });
-      const price = el('input.input.input--money', { type: 'number', step: '0.01', min: '0', inputmode: 'decimal', value: ln.price || 0, oninput: (e) => { const v = parseFloat(e.target.value); ln.price = Number.isFinite(v) && v >= 0 ? v : 0; if (ln.price === 0 && parseFloat(e.target.value) < 0) e.target.value = ''; recalc(); } });
+      const qty = el('input.input', { type: 'number', step: '1', min: '1', inputmode: 'numeric', value: ln.qty || 1, 'aria-label': 'العدد', style: 'text-align:center', oninput: (e) => { const v = parseInt(e.target.value || '0', 10); ln.qty = Number.isFinite(v) && v > 0 ? v : 0; if (ln.qty === 0 && e.target.value !== '') e.target.value = ''; sumEl.textContent = sumText(); recalc(); } });
+      const price = el('input.input.input--money', { type: 'number', step: '0.01', min: '0', inputmode: 'decimal', value: ln.price || '', placeholder: 'السعر', 'aria-label': 'سعر القطعة', oninput: (e) => { const v = parseFloat(e.target.value); ln.price = Number.isFinite(v) && v >= 0 ? v : 0; if (ln.price === 0 && parseFloat(e.target.value) < 0) e.target.value = ''; sumEl.textContent = sumText(); recalc(); } });
 
       linesHost.appendChild(
         el(
@@ -804,7 +824,7 @@ function openInvoiceEditor(supplier, inv, onDone) {
             price
           ),
           el('div.sup-line__foot', {},
-            el('span.tiny.muted', { text: `${num(ln.qty || 0)} قطعة × ${num(ln.price || 0)} = ${num((ln.qty || 0) * (ln.price || 0))}` }),
+            sumEl,
             el('button.card-head__action', { type: 'button', text: 'حذف', onClick: () => { lines.splice(i, 1); paintLines(); recalc(); } })
           )
         )
@@ -880,7 +900,7 @@ function openInvoiceEditor(supplier, inv, onDone) {
     ),
     linesHost,
     el('div.field', {}, el('label.field__label', { text: 'خصم على الفاتورة' }), discountInput),
-    el('div.field', {}, el('label.field__label', {}, el('span', { text: 'حالة السداد' }), el('span.field__hint', { text: 'ما الذي سيُدفع من الفاتورة الآن' })), statusHost, paidField, statusHint),
+    el('div.field', {}, el('label.field__label', {}, el('span', { text: 'حالة السداد' }), el('span.field__hint', { text: 'دفعت للمورد؟' })), statusHost, paidField, statusHint),
     advanceNote,
     el('div.field', {}, el('label.field__label', { text: 'ملاحظات' }), noteInput),
     totalEl,
@@ -894,7 +914,7 @@ function openInvoiceEditor(supplier, inv, onDone) {
     onClose: () => {},
     foot: [
       el('button.btn', { type: 'button', text: 'إلغاء', onClick: () => m.close() }),
-      el('button.btn.btn--primary', { type: 'button', text: 'حفظ', onClick: save }),
+      el('button.btn.btn--primary', { type: 'button', text: 'حفظ', onClick: once(save) }),
     ],
   });
 
@@ -909,12 +929,22 @@ function openInvoiceEditor(supplier, inv, onDone) {
     const clean = lines
       .map((l) => ({ name: String(l.name || '').trim(), qty: Number(l.qty) || 0, price: Number(l.price) || 0 }))
       .filter((l) => l.name && l.qty > 0);
+    // A priced line without a name was dropped, and its money with it.
+    if (lines.some((l) => !String(l.name || '').trim() && Number(l.price) > 0)) {
+      toast('اكتب اسم كل صنف', 'warn');
+      return;
+    }
     if (!clean.length) {
       toast('أضف صنفاً واحداً على الأقل', 'warn');
       return;
     }
     const date = new Date(dateInput.value || Date.now()).toISOString();
     const paid = Math.round(paidNow() * 100) / 100;
+    if (payStatus === 'partial' && !(paid > 0)) {
+      toast('اكتب كم دفعت للمورد', 'warn');
+      paidInput.focus();
+      return;
+    }
 
     let invoiceId = inv?.id;
     try {
@@ -965,9 +995,9 @@ function openInvoiceEditor(supplier, inv, onDone) {
     const left = Math.max(0, Math.round((invoiceTotal() - paid) * 100) / 100);
     const surplus = Math.round(Math.max(0, paid - Math.max(0, invoiceTotal() - advance)) * 100) / 100;
     if (surplus > 0.004) {
-      toast(`تم تسجيل الفاتورة — رصيد دائن للمورد ${num(surplus)} ${currency} سيُخصم من فاتورته القادمة`, 'ok');
+      toast(`تم تسجيل الفاتورة. دفعت زيادة ${money(surplus, currency)} بتنخصم من فاتورته الجاي`, 'ok');
     } else if (left > 0) {
-      toast(`تم تسجيل الفاتورة — المتبقي للمورد ${num(left)} ${currency}`, 'ok');
+      toast(`تم تسجيل الفاتورة. باقي عليك للمورد ${money(left, currency)}`, 'ok');
     } else {
       toast('تم تسجيل الفاتورة وتسديدها', 'ok');
     }
@@ -1036,7 +1066,7 @@ Promise.all([listSupplierInvoices(), listSupplierPayments(), getSettings()]).the
     onClose: () => {},
     foot: [
       el('button.btn', { type: 'button', text: 'إلغاء', onClick: () => m.close() }),
-      el('button.btn.btn--ok', { type: 'button', text: 'حفظ', onClick: save }),
+      el('button.btn.btn--ok', { type: 'button', text: 'حفظ', onClick: once(save) }),
     ],
   });
 
@@ -1058,8 +1088,8 @@ Promise.all([listSupplierInvoices(), listSupplierPayments(), getSettings()]).the
     }
     effectNote.hidden = false;
     effectValue.innerHTML = v > owedNow
-      ? `المتبقي للمورد <b>${num(v - owedNow)}</b> ${escapeHTML(currency)} <span class="muted">· سيُسجَّل كرصيد دائن له ويُخصم تلقائياً من فاتورته القادمة</span>`
-      : `المتبقي للمورد <b>${num(Math.max(0, owedNow - v))}</b> ${escapeHTML(currency)}`;
+      ? `دفعت زيادة <b>${num(v - owedNow)}</b> ${escapeHTML(curSymbol(currency))} <span class="muted">· بتنخصم من فاتورته الجاي</span>`
+      : `المتبقي للمورد <b>${num(Math.max(0, owedNow - v))}</b> ${escapeHTML(curSymbol(currency))}`;
   }
 
   amount.addEventListener('input', () => {
@@ -1077,20 +1107,26 @@ Promise.all([listSupplierInvoices(), listSupplierPayments(), getSettings()]).the
       amount.focus();
       return;
     }
-    await createSupplierPayment({
-      id: pay?.id,
-      supplierId: supplier.id,
-      // Deliberately NOT capped at what is owed: overpaying a supplier is an
-      // advance, not an error (db.createSupplierPayment documents why).
-      amount: v,
-      method,
-      date: new Date(dateInput.value || Date.now()).toISOString(),
-      note: noteInput.value.trim(),
-    });
+    try {
+      await createSupplierPayment({
+        id: pay?.id,
+        supplierId: supplier.id,
+        // Deliberately NOT capped at what is owed: overpaying a supplier is an
+        // advance, not an error (db.createSupplierPayment documents why).
+        amount: v,
+        method,
+        date: new Date(dateInput.value || Date.now()).toISOString(),
+        note: noteInput.value.trim(),
+      });
+    } catch (err) {
+      console.error('[suppliers] payment save failed', err);
+      toast('ما انحفظت الدفعة، جرّب كمان مرة', 'err');
+      return;
+    }
     m.close();
     onDone && onDone();
     toast(v > owedNow
-      ? `تم تسجيل الدفعة — رصيد دائن للمورد ${num(v - owedNow)} ${currency}`
+      ? `تم تسجيل الدفعة. دفعت زيادة ${money(v - owedNow, currency)}، بتنخصم من فاتورته الجاي`
       : pay ? 'تم تحديث الدفعة' : 'تم تسجيل الدفعة', 'ok');
   }
 }
@@ -1113,7 +1149,7 @@ function openEditor(id, onDone) {
     {},
     nameField,
     phoneField,
-    el('div.field', {}, el('label.field__label', { text: 'رصيد افتتاحي (ما عليه من قبل)' }), openingInput),
+    el('div.field', {}, el('label.field__label', { text: 'كم إله عليك من قبل البرنامج؟' }), openingInput),
     el('div.field', {}, el('label.field__label', { text: 'ملاحظات' }), notesInput)
   );
 
@@ -1135,7 +1171,7 @@ function openEditor(id, onDone) {
     onClose: () => {},
     foot: [
       el('button.btn', { type: 'button', text: 'إلغاء', onClick: () => m.close() }),
-      el('button.btn.btn--primary', { type: 'button', text: 'حفظ', onClick: save }),
+      el('button.btn.btn--primary', { type: 'button', text: 'حفظ', onClick: once(save) }),
     ],
   });
 

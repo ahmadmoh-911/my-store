@@ -355,7 +355,7 @@ function openProductSheet(p) {
     clear(colorsHost);
     const list = groups.get(chosenSize) || [];
     if (list.length <= 1) {
-      colorsHost.appendChild(el('span.tiny.muted', { text: 'بدون ألوان متعددة' }));
+      colorsHost.appendChild(el('span.tiny.muted', { text: list[0]?.color || 'لون واحد' }));
       return;
     }
     for (const v of list) {
@@ -386,7 +386,7 @@ function openProductSheet(p) {
       el(
         'div.pos-item__stockrow',
         {},
-        el('span', { text: [v?.size || 'مقاس واحد', v?.color || 'بدون لون'].join(' · ') }),
+        el('span', { text: [v?.size, v?.color].filter(Boolean).join(' · ') || 'المتوفر' }),
         el('span', { class: n > 0 ? 'pos-item__stock--ok' : 'pos-item__stock--out', text: n > 0 ? `${n} قطعة متاحة` : 'غير متوفر — اختر آخر' })
       )
     );
@@ -412,16 +412,16 @@ function openProductSheet(p) {
       )
     ),
     el('div.field', {}, el('label.field__label', { text: 'المقاس' }), sizesHost),
-    el('div.field', {}, el('label.field__label', { text: 'اللون' }), colorsHost),
-    stockHost,
-    el('p.tiny.muted', { style: 'margin-top:14px', text: 'تفاصيل فقط — تعديل الأسعار والمقاسات من شاشة المخزن.' })
+    // nothing to pick from: the question is not asked
+    (p.variants || []).some((v) => v.color) ? el('div.field', {}, el('label.field__label', { text: 'اللون' }), colorsHost) : null,
+    stockHost
   );
 
   paintSizes();
   paintColors();
   paintStock();
 
-  const sheet = openSheet({ title: 'تفاصيل المنتج', body, foot: addBtn });
+  const sheet = openSheet({ title: 'اختار المقاس', body, foot: addBtn });
 
   addBtn.addEventListener('click', () => {
     const v = chosenVariant();

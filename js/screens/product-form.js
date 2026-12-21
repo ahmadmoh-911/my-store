@@ -560,7 +560,7 @@ function buildForm(d, settings, editingId, products = []) {
         `span.margin-chip${diff <= 0 ? '.is-bad' : ''}`,
         {},
         fromHTML(icon(diff <= 0 ? 'alert' : 'trendingUp')),
-        el('span', { text: diff <= 0 ? 'خسارة متوقعة' : `هامش ربح ${pct.toFixed(0)}% · ${num(diff)} ${cur}` })
+        el('span', { text: diff <= 0 ? 'خسارة متوقعة' : `هامش ربح ${pct.toFixed(0)}% · ${num(diff)} ${curSymbol(cur)}` })
       )
     );
   }
@@ -838,7 +838,9 @@ function buildForm(d, settings, editingId, products = []) {
   /** Things that are allowed but are nearly always a slip. Asked, not refused. */
   async function confirmOddities() {
     const sku = d.sku.trim();
-    const twin = sku && products.find((p) => p.id !== d.id && String(p.sku || '').trim() === sku);
+    // Only when it is new or changed: an accepted duplicate is not asked again.
+    const before = String(products.find((p) => p.id === d.id)?.sku || '').trim();
+    const twin = sku && sku !== before && products.find((p) => p.id !== d.id && String(p.sku || '').trim() === sku);
     if (twin && !(await confirmDialog({
       title: 'الباركود مستعمل',
       message: `نفس الباركود موجود على «${twin.name}». لما تمسحه وقت البيع ممكن يطلع المنتج الغلط.`,
