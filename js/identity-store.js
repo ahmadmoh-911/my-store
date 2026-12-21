@@ -389,10 +389,12 @@ export async function saveLicenseRecord(patch = {}) {
     ...existing,
     licenseId: patch.licenseId ?? existing.licenseId ?? null,
     status: patch.status ?? existing.status ?? null,
-    expiresAt: patch.expiresAt ?? existing.expiresAt ?? null,
+    // null is an answer here ("never expires"), so only a missing value keeps
+    // the old date: a new perpetual code used to inherit the expired one.
+    expiresAt: patch.expiresAt !== undefined ? patch.expiresAt : existing.expiresAt ?? null,
     lastVerifiedAt: patch.lastVerifiedAt ?? existing.lastVerifiedAt ?? null,
     lastServerTime: patch.lastServerTime ?? existing.lastServerTime ?? null,
-    linkedAccountId: patch.linkedAccountId ?? existing.linkedAccountId ?? null,
+    linkedAccountId: patch.linkedAccountId !== undefined ? patch.linkedAccountId : existing.linkedAccountId ?? null,
     lastTrustedVerificationAt: patch.lastTrustedVerificationAt ?? existing.lastTrustedVerificationAt ?? null,
     // The licence session token activate() returns. It is the credential
     // /verify and /bind authenticate with, so it has to survive a write;

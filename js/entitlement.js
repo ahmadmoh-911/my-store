@@ -246,6 +246,7 @@ function computeLicenseStatus(license, estServerTime) {
 
   if (status === 'suspended') return 'suspended';
   if (status === 'revoked') return 'revoked';
+  if (status === 'expired') return 'expired'; // the server said so
   if (typeof expiresAt === 'number' && estServerTime !== null && expiresAt <= estServerTime) {
     return 'expired';
   }
@@ -291,13 +292,13 @@ export async function getEntitlementMessage() {
 
   switch (e.state) {
     case ENTITLEMENT_STATE.UNACTIVATED:
-      return 'لم يتم تفعيل ترخيص بعد. يرجى إدخال رمز الترخيص.';
+      return 'لسا ما فعّلت التطبيق. ادخل رمز الترخيص.';
     case ENTITLEMENT_STATE.UNAUTHENTICATED:
       return 'يجب تسجيل الدخول بحساب Google للوصول للمتجر.';
     case ENTITLEMENT_STATE.ACCOUNT_MISMATCH:
-      return 'هذا الترخيص مربوط بحساب Google آخر. يرجى تسجيل الدخول بالحساب الصحيح.';
+      return 'هالترخيص مربوط بحساب Google ثاني. سجّل الدخول بنفس الحساب اللي فعّلت فيه أول مرة.';
     case ENTITLEMENT_STATE.SUSPENDED:
-      return 'الترخيص معلق. لا يمكن إجراء مبيعات جديدة. البيانات محفوظة.';
+      return 'الترخيص موقوف، فالبيع متوقف. بياناتك محفوظة. تواصل مع الدعم.';
     case ENTITLEMENT_STATE.EXPIRED:
       return 'انتهت صلاحية الترخيص. يرجى تجديده. البيانات محفوظة.';
     case ENTITLEMENT_STATE.REVOKED:
@@ -307,6 +308,7 @@ export async function getEntitlementMessage() {
     case ENTITLEMENT_STATE.ACTIVE_NEEDS_VERIFICATION:
       return 'الترخيص نشط لكن يحتاج تحقق من الخادم. يرجى الاتصال بالإنترنت.';
     case ENTITLEMENT_STATE.OFFLINE_GRACE:
+      if (recentlyVerified(e)) return 'الترخيص نشط ومتحقق.';
       const days = Math.ceil((e.graceRemainingMs || 0) / (24 * 60 * 60 * 1000));
       return `الترخيص نشط (وضع عدم اتصال). باقي ${days} يوم للتحقق من الخادم.`;
     case ENTITLEMENT_STATE.OFFLINE_GRACE_EXPIRED:
@@ -322,12 +324,26 @@ export async function getEntitlementMessage() {
  */
 export async function needsOnlineVerification() {
   const e = await getEntitlement();
+  // Signed in, but the licence is not tied to the account yet.
+  if (e.license && e.authGoogleSub && !e.licenseBoundTo) return true;
   return [
     ENTITLEMENT_STATE.ACTIVE_NEEDS_VERIFICATION,
     ENTITLEMENT_STATE.OFFLINE_GRACE,
     ENTITLEMENT_STATE.OFFLINE_GRACE_EXPIRED,
     ENTITLEMENT_STATE.CLOCK_SUSPECT,
+    // A stopped licence asks again on every check, so lifting the suspension or
+    // extending it reaches the shop without anyone typing a code.
+    ENTITLEMENT_STATE.SUSPENDED,
+    ENTITLEMENT_STATE.EXPIRED,
+    ENTITLEMENT_STATE.REVOKED,
+    ENTITLEMENT_STATE.ACCOUNT_MISMATCH,
   ].includes(e.state);
+}
+
+/** Checked within the last day: nothing about "offline" is worth saying. */
+export function recentlyVerified(e) {
+  return e?.state === ENTITLEMENT_STATE.ACTIVE ||
+    (e?.state === ENTITLEMENT_STATE.OFFLINE_GRACE && (e.offlineSinceMs || 0) < 24 * 60 * 60 * 1000);
 }
 
 /**
@@ -339,11 +355,22 @@ export async function needsOnlineVerification() {
  */
 export async function verifyAndUpdate(options = {}) {
   // Dynamic import to avoid circular dependency
-  const { verifyLicense } = await import('./license-client.js');
+  const { verifyLicense, bindLicense, OTHER_ACCOUNT } = await import('./license-client.js');
   const result = await verifyLicense(options);
 
   // Recompute entitlement after verification
-  const entitlement = await getEntitlement();
+  let entitlement = await getEntitlement();
+
+  // One licence, one account. A shop activated before the two were tied in one
+  // step has no account on its licence; tie it now, quietly. The same call
+  // settles a shop that was refused and has since signed in correctly.
+  const account = entitlement.authGoogleSub;
+  if (result.ok && account && (!entitlement.licenseBoundTo || entitlement.licenseBoundTo === OTHER_ACCOUNT)) {
+    try {
+      await bindLicense(account, options);
+      entitlement = await getEntitlement();
+    } catch { /* no connection: the next check tries again */ }
+  }
   return { entitlement, verificationResult: result };
 }
 

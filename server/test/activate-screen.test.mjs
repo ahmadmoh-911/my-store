@@ -71,7 +71,6 @@ test('SCREEN: activate.js render() returns the .screen element the router mounts
     const ids = collectIds(node);
     assert.ok(ids.includes('activate-screen'), `missing root id; got ${ids.join(', ')}`);
     assert.ok(ids.includes('act-status'), `missing #act-status; got ${ids.join(', ')}`);
-    assert.ok(ids.includes('act-sell'), `missing #act-sell; got ${ids.join(', ')}`);
 
     // Let the fire-and-forget entitlement refresh settle before teardown.
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -80,7 +79,7 @@ test('SCREEN: activate.js render() returns the .screen element the router mounts
   }
 });
 
-test('SCREEN: activate.js lays out steps 1→2→3 with a real code input', async () => {
+test('SCREEN: activate.js lays out sign-in then code, two steps, with a real code input', async () => {
   installDom({ hash: '#/activate' });
   globalThis.indexedDB = createFakeIndexedDB();
 
@@ -90,14 +89,15 @@ test('SCREEN: activate.js lays out steps 1→2→3 with a real code input', asyn
     const node = activateScreen.render([]);
 
     const ids = collectIds(node);
-    for (const id of ['act-signin', 'act-code', 'act-activate', 'act-bind']) {
+    for (const id of ['act-signin', 'act-code', 'act-activate']) {
       assert.ok(ids.includes(id), `missing #${id}; got ${ids.join(', ')}`);
     }
 
-    // Steps are ordered top to bottom: sign-in, then code, then bind.
+    // Steps are ordered top to bottom: sign-in, then code. There is no third
+    // "bind" step to miss: activating ties the code to the account.
     const at = (id) => ids.indexOf(id);
     assert.ok(at('act-step-signin') < at('act-step-code'), 'step 1 (sign-in) must precede step 2 (code)');
-    assert.ok(at('act-step-code') < at('act-step-bind'), 'step 2 (code) must precede step 3 (bind)');
+    assert.ok(!ids.includes('act-step-bind'), 'binding must not be a separate step');
     // Inside step 2 the input comes before its activate button.
     assert.ok(at('act-code') < at('act-activate'), 'the code input must precede the activate button');
 
@@ -111,9 +111,6 @@ test('SCREEN: activate.js lays out steps 1→2→3 with a real code input', asyn
     const texts = collectText(node).join('\n');
     assert.ok(texts.includes('SH-XXXX-XXXX-XXXX'), 'a helper line must show the accepted code shape');
 
-    // Step 3 starts hidden and is only revealed after a successful activation.
-    const bindStep = findById(node, 'act-step-bind');
-    assert.equal(bindStep.hidden, true, 'the bind step must start hidden');
     const signIn = findById(node, 'act-signin');
     assert.equal(signIn.classList.contains('btn'), true, 'buttons must use the .btn class');
 

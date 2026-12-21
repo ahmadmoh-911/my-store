@@ -73,7 +73,7 @@ function setBusy(btn, busy, label) {
   if (busy) {
     btn.dataset._label = btn.innerHTML;
     btn.disabled = true;
-    btn.innerHTML = `${fromHTML(icon('spinner'))}<span>${label || 'جارٍ العمل…'}</span>`;
+    btn.replaceChildren(el('i.spinner'), el('span', { text: label || 'جارٍ العمل…' }));
   } else {
     btn.disabled = false;
     if (btn.dataset._label) btn.innerHTML = btn.dataset._label;

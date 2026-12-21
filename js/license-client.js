@@ -93,6 +93,36 @@ async function postLicense(endpoint, body, options = {}) {
   return data;
 }
 
+/** What the server's refusal says about the licence itself. */
+const REFUSED_STATUS = {
+  LICENSE_SUSPENDED: 'suspended',
+  LICENSE_REVOKED: 'revoked',
+  LICENSE_EXPIRED: 'expired',
+};
+
+/** Stored as the bound account when the server says it is someone else's. */
+export const OTHER_ACCOUNT = 'another-account';
+
+/**
+ * Remembers a refusal. Without this the shop kept its last "active" answer and
+ * went on selling for the whole offline grace after being suspended.
+ *
+ * Only a definite answer about the licence is recorded. A server error, a bad
+ * connection, a rate limit or an unknown session says nothing about it and
+ * changes nothing: a paying shop must never be stopped by our own fault.
+ */
+async function rememberRefusal(result) {
+  const { getLicenseRecord, saveLicenseRecord } = await import('./identity-store.js');
+  const cached = await getLicenseRecord();
+  if (!cached?.licenseId) return;
+  const code = result?.error?.code;
+  if (REFUSED_STATUS[code]) {
+    await saveLicenseRecord({ status: REFUSED_STATUS[code] });
+  } else if (code === 'ACCOUNT_MISMATCH' || code === 'LICENSE_ALREADY_BOUND') {
+    await saveLicenseRecord({ linkedAccountId: OTHER_ACCOUNT });
+  }
+}
+
 /**
  * Activates a licence code for this install.
  *
@@ -100,11 +130,17 @@ async function postLicense(endpoint, body, options = {}) {
  * in identity-store so future verify calls don't need the code again.
  *
  * @param {string} licenseCode
- * @param {LicenseClientOptions} [options]
+ * @param {LicenseClientOptions & {accountId?: string}} [options]  `accountId`
+ *        binds the licence to that account in the same request, so a code can
+ *        never be left active but tied to nobody.
  * @returns {Promise<{ok: boolean, license?: object, sessionToken?: string, linkedAccountId?: string|null, serverTime?: number, error?: {code: string, message: string}}>}
  */
 export async function activateLicense(licenseCode, options = {}) {
-  const result = await postLicense('activate', { licenseCode }, options);
+  const result = await postLicense(
+    'activate',
+    options.accountId ? { licenseCode, accountId: options.accountId } : { licenseCode },
+    options
+  );
 
   if (result.ok && result.license) {
     // Cache entitlement + session + account linkage + server time + trusted verification timestamp.
@@ -161,6 +197,8 @@ export async function verifyLicense(options = {}) {
         linkedAccountId: cached.linkedAccountId ?? null,
       });
     });
+  } else if (!result.ok) {
+    await rememberRefusal(result);
   }
 
   return result;
@@ -200,6 +238,8 @@ export async function bindLicense(accountId, options = {}) {
         linkedAccountId: result.linkedAccountId,
       });
     });
+  } else if (!result.ok) {
+    await rememberRefusal(result);
   }
 
   return result;

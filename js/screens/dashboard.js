@@ -10,7 +10,7 @@ import { el, fromHTML, clear, countUp, num, numInt, moneyHTML, fmtDate, fmtDayNa
 import { stockOf } from '../db.js';
 import {
   loadAll, salesOn, salesBetween, revenue, orderCount, avgBasket, profit,
-  pctChange, dailySeries, hourlySeries, lowStockProducts, bestSellers,
+  groupRefunds, refundsTotal, pctChange, dailySeries, hourlySeries, lowStockProducts, bestSellers,
 } from '../analytics.js';
 import { destroyCharts } from '../charts.js';
 import { emptyState, openSheet, toast, saleRow } from '../components.js';
@@ -76,7 +76,7 @@ async function paintBackupNag(root) {
         {
           role: 'alert',
           style:
-            'display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:16px;' +
+            'display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:16px;padding:14px;' +
             'border:1px solid var(--warning);background:var(--warning-tint)',
         },
         fromHTML(icon('alert')),
@@ -119,7 +119,7 @@ function openDriveSettings() {
  * ------------------------------------------------------------------ */
 
 async function boot(root) {
-  const { products, sales, settings } = await loadAll();
+  const { products, sales, settings, refunds } = await loadAll();
   // Callers pass `document.getElementById(...)`, which is null once the user
   // has left the dashboard. Nothing to repaint, so just stop.
   if (!root || !root.isConnected) return;
@@ -129,11 +129,15 @@ async function boot(root) {
     const r = document.getElementById('screen-dashboard');
     if (r && r.isConnected) boot(r);
   };
-  renderHero(root, sales, settings, refresh);
+  renderHero(root, sales, settings, refresh, refunds);
   renderQuick(root);
   renderStock(root, products, settings);
-  renderDayInvoices(root, sales, settings);
+  renderDayInvoices(root, sales, settings, refunds);
 }
+
+/** Returns made on one day, whichever day the invoice itself was. */
+const refundsOn = (refunds, day) =>
+  (refunds || []).filter((r) => startOfDay(new Date(r.refundDate)).getTime() === startOfDay(day).getTime());
 
 function setDay(delta, toToday = false) {
   viewDate = toToday ? new Date() : addDays(viewDate, delta);
@@ -196,7 +200,7 @@ function rollNumber(value) {
 }
 
 /* --- hero: the day's takings on a measuring tape ---------------------- */
-function renderHero(root, sales, settings, refresh) {
+function renderHero(root, sales, settings, refresh, refunds = []) {
   const host = root.querySelector('#dash-hero');
   clear(host);
   host.classList.remove('skeleton');
@@ -206,8 +210,10 @@ function renderHero(root, sales, settings, refresh) {
   const day = viewDate;
   const today = isToday(day);
   const daySales = salesOn(sales, day);
-  const rev = revenue(daySales);
-  const prev = revenue(salesOn(sales, addDays(day, -1)));
+  // Money that went back to a customer that day is not takings.
+  const net = (d) => Math.max(0, revenue(salesOn(sales, d)) - refundsTotal(refundsOn(refunds, d)));
+  const rev = net(day);
+  const prev = net(addDays(day, -1));
   const change = pctChange(rev, prev);
   const goal = dailyTarget(sales, settings, day);
   const p = Math.max(0, Math.min(1, goal ? rev / goal : 0));
@@ -246,7 +252,7 @@ function renderHero(root, sales, settings, refresh) {
   const figure = el('button.tape-card__figure', {
     type: 'button',
     'aria-label': `مبيعات ${today ? 'اليوم' : fmtDate(day)}: ${numInt(rev)} ${cur}. افتح الفواتير`,
-    onClick: () => openDayInvoices(daySales, day, cur, refresh),
+    onClick: () => openDayInvoices(daySales, day, cur, refresh, refunds),
   });
   figure.appendChild(rollNumber(rev));
   figure.appendChild(el('small', { text: cur === 'ILS' ? '₪' : cur }));
@@ -320,13 +326,14 @@ function renderStock(root, products, settings) {
 }
 
 /* --- the selected day's invoices, on the home screen ---------------- */
-function renderDayInvoices(root, sales, settings) {
+function renderDayInvoices(root, sales, settings, refunds = []) {
   const host = root.querySelector('#dash-invoices');
   if (!host) return;
   clear(host);
 
   const daySales = salesOn(sales, viewDate).slice().sort((a, b) => String(b.timestamp).localeCompare(String(a.timestamp)));
   const cur = settings.currency;
+  const bySale = groupRefunds(refunds);
 
   const refresh = () => {
     const r = document.getElementById('screen-dashboard');
@@ -399,7 +406,7 @@ function renderDayInvoices(root, sales, settings) {
   }
 
   const list = el('div.inv-list');
-  for (const s of daySales.slice(0, 8)) list.appendChild(invoiceRow(s, cur, refresh));
+  for (const s of daySales.slice(0, 8)) list.appendChild(invoiceRow(s, cur, refresh, bySale.get(s.id)));
   host.appendChild(list);
 
   if (daySales.length > 8) {
@@ -407,7 +414,7 @@ function renderDayInvoices(root, sales, settings) {
       el('button.card-head__action.card-head__action--block', {
         type: 'button',
         text: `عرض كل الفواتير (${daySales.length})`,
-        onClick: () => openDayInvoices(daySales, viewDate, cur, refresh),
+        onClick: () => openDayInvoices(daySales, viewDate, cur, refresh, refunds),
       })
     );
   }
@@ -418,20 +425,23 @@ function renderDayInvoices(root, sales, settings) {
  * and Reports present a sale identically — and so the row has one field per
  * line instead of the four-values-on-one-line `.inv-row` it replaced.
  */
-function invoiceRow(sale, cur, refresh) {
-  return saleRow(sale, cur, (s) => openInvoiceSheet(s, { onChanged: refresh, onRefund: refresh }));
+function invoiceRow(sale, cur, refresh, refunds = []) {
+  return saleRow(sale, cur, (s) => openInvoiceSheet(s, { onChanged: refresh, onRefund: refresh }), refunds);
 }
 
 /** Full list of a day's invoices in a sheet — opened from a stat tile. */
-function openDayInvoices(daySales, day, cur, refresh) {
+function openDayInvoices(daySales, day, cur, refresh, refunds = []) {
   const list = daySales.slice().sort((a, b) => String(b.timestamp).localeCompare(String(a.timestamp)));
   const total = list.reduce((t, s) => t + (Number(s.total) || 0), 0);
+
+  const bySale = groupRefunds(refunds);
+  const back = refundsTotal(refundsOn(refunds, day));
 
   const body = el('div.inv-list');
   if (!list.length) {
     body.appendChild(emptyState({ iconName: 'receipt', title: 'لا فواتير', text: 'لا توجد فواتير في هذا اليوم.', small: true }));
   } else {
-    for (const s of list) body.appendChild(invoiceRow(s, cur, refresh));
+    for (const s of list) body.appendChild(invoiceRow(s, cur, refresh, bySale.get(s.id)));
   }
 
   const sheet = openSheet({
@@ -440,8 +450,8 @@ function openDayInvoices(daySales, day, cur, refresh) {
     foot: el(
       'div.inv-sheet-total',
       {},
-      el('span', { text: `${list.length} فاتورة` }),
-      el('span', { html: moneyHTML(total, cur) })
+      el('span', { html: back > 0.004 ? `${list.length} فاتورة، ناقص مرتجعات ${moneyHTML(back, cur)}` : `${list.length} فاتورة` }),
+      el('span', { html: moneyHTML(total - back, cur) })
     ),
   });
   return sheet;

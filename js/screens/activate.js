@@ -2,17 +2,14 @@
  * Activate screen
  * Handles Google sign-in and license activation flow for web UI.
  *
- * Three ordered steps, top to bottom (RTL): sign in with Google, enter the
- * licence code, then bind the licence to the signed-in account. The code field
- * is a real input — the previous version called `prompt()`, so no field existed
- * on the screen at all. Buttons use the shared `.btn` classes and the sections
- * use the existing `.form-section` step pattern, so the layout matches the rest
- * of the app without new libraries.
+ * Two steps: sign in with Google, then enter the licence code. Activating ties
+ * the code to the signed-in account in the same request, so there is no third
+ * step to miss.
  */
 import { el } from '../utils.js';
 import { startGoogleAuth, getCurrentAccount } from '../auth-client.js';
-import { activateLicense, bindLicense } from '../license-client.js';
-import { getEntitlement, getEntitlementMessage } from '../entitlement.js';
+import { activateLicense } from '../license-client.js';
+import { getEntitlement, getEntitlementMessage, verifyAndUpdate } from '../entitlement.js';
 import { navigate } from '../router.js';
 import { toast } from '../components.js';
 
@@ -23,8 +20,7 @@ import { toast } from '../components.js';
  * `ABCDEFGHJKMNPQRSTVWXYZ23456789` — which is why O, I, L, U, 0 and 1 are
  * rejected. Whitespace and underscores are accepted in place of the dashes.
  */
-export const CODE_HINT =
-  'الشكل المطلوب: SH-XXXX-XXXX-XXXX — ويُقبل الإدخال بحروف صغيرة أو بمسافات بدل الشرطات. الأحرف O وI وL وU والأرقام 0 و1 غير مستخدمة في الرمز.';
+export const CODE_HINT = 'اكتبه مثل ما وصلك: SH-XXXX-XXXX-XXXX. الحروف الكبيرة والصغيرة نفس الشي.';
 
 /** Shown when the field is submitted empty; no request is sent. */
 export const EMPTY_CODE_MESSAGE = 'الرجاء إدخال رمز الترخيص';
@@ -64,25 +60,14 @@ function parseParams() {
 async function refreshEntitlement() {
   try {
     const ent = await getEntitlement();
-    const msg = await getEntitlementMessage(ent);
     const status = document.getElementById('act-status');
-    if (status) status.textContent = msg;
-    const sell = document.getElementById('act-sell');
-    if (sell) sell.textContent = ent.canSell ? 'يمكن البيع' : 'ممنوع البيع';
-    if (ent.canSell) {
-      setTimeout(() => navigate('dashboard'), 1000);
-    }
+    if (status) status.textContent = ent.license || ent.auth ? await getEntitlementMessage() : 'خطوتين وبتبلّش تبيع.';
+    if (ent.canSell) setTimeout(() => navigate('dashboard'), 1000);
     return ent;
   } catch (e) {
     console.error(e);
   }
   return null;
-}
-
-/** Reveals step 3 (bind) once a code has been activated in this session. */
-function showBindStep() {
-  const step = document.getElementById('act-step-bind');
-  if (step) step.hidden = false;
 }
 
 /**
@@ -116,6 +101,7 @@ async function signIn() {
 
 async function doActivate() {
   const input = document.getElementById('act-code');
+  const button = document.getElementById('act-activate');
   const code = (input?.value || '').trim();
   if (!code) {
     toast(EMPTY_CODE_MESSAGE, 'warn');
@@ -131,35 +117,19 @@ async function doActivate() {
       toast('سجّل الدخول بـ Google أولًا', 'warn');
       return;
     }
-    const res = await activateLicense(code);
+    if (button) { button.disabled = true; button.textContent = 'جارٍ التفعيل…'; }
+    const res = await activateLicense(code, { accountId: account.googleSub });
     if (!res.ok) {
-      toast(licenceErrorMessage(res.error), 'warn');
+      toast(licenceErrorMessage(res.error), 'warn', 5000);
       return;
     }
-    toast('تم تفعيل الرمز. أكمل الخطوة 3 لربطه بحسابك.', 'ok');
-    showBindStep();
+    toast('تم التفعيل. صار فيك تبيع.', 'ok');
     await refreshEntitlement();
   } catch (e) {
-    toast(e.message || 'فشل تفعيل الترخيص', 'warn');
-  }
-}
-
-async function doBind() {
-  try {
-    const account = await getCurrentAccount();
-    if (!account?.googleSub) {
-      toast('سجّل الدخول بـ Google أولًا', 'warn');
-      return;
-    }
-    const res = await bindLicense(account.googleSub);
-    if (!res?.ok) {
-      toast(licenceErrorMessage(res?.error), 'warn');
-      return;
-    }
-    toast('تم ربط الترخيص', 'ok');
-    await refreshEntitlement();
-  } catch (e) {
-    toast(e.message || 'فشل ربط الترخيص', 'warn');
+    console.error(e);
+    toast('ما قدرنا نوصل للخادم. تأكد من الإنترنت وجرّب كمان مرة.', 'warn', 5000);
+  } finally {
+    if (button) { button.disabled = false; button.textContent = 'تفعيل'; }
   }
 }
 
@@ -205,7 +175,7 @@ export default {
     const activateButton = el('button.btn.btn--primary.btn--block', {
       id: 'act-activate',
       type: 'button',
-      text: 'تفعيل الترخيص',
+      text: 'تفعيل',
       onClick: doActivate,
     });
 
@@ -218,38 +188,19 @@ export default {
       activateButton
     );
 
-    // --- Step 3: bind to the account (revealed after activation) ---------
-    const bindButton = el('button.btn.btn--soft.btn--block', {
-      id: 'act-bind',
-      type: 'button',
-      text: 'ربط الترخيص بالحساب',
-      onClick: doBind,
-    });
-    const bindStep = el('div.form-section', { id: 'act-step-bind' },
-      el('div.form-section__head', {},
-        el('span.form-section__num', { text: '3' }),
-        el('h3', { text: 'ربط الترخيص بالحساب' })
-      ),
-      el('p.muted', { text: 'بعد تفعيل الرمز، اربطه بحساب Google حتى يصبح البيع مسموحًا.' }),
-      bindButton
-    );
-    bindStep.hidden = true;
-
     const root = el('div.screen', { id: 'activate-screen' },
       el('h2', { text: 'تفعيل التطبيق' }),
       el('p', { id: 'act-status', text: 'جاري التحقق من حالة الترخيص...' }),
-      el('p', { id: 'act-sell', text: '' }),
       stepSignIn,
       stepCode,
-      bindStep,
       el('div.form-section', { id: 'act-step-support' },
         el('div.form-section__head', {},
-          el('h3', { text: 'لا تزال بحاجة مساعدة؟' })
+          el('h3', { text: 'بدك مساعدة؟' })
         ),
-        el('p.muted', { text: 'إذا لم يصل إليك رمز الترخيص أو واجهت مشكلة في التفعيل، أرسل طلباً إلى لوحة الإدارة.' }),
+        el('p.muted', { text: 'ما معك رمز، أو الرمز مش شغال؟ ابعتلنا طلب وبنرد عليك.' }),
         el('button.btn.btn--soft.btn--block', {
           type: 'button',
-          text: 'إرسال طلب تفعيل أو دعم للإدارة',
+          text: 'اطلب رمز أو مساعدة',
           onClick: () => navigate('activation-request'),
         })
       )
@@ -257,7 +208,13 @@ export default {
 
     syncAccount(accountLine, signInBox);
     if (auth === 'ok') {
-      getCurrentAccount().then(() => refreshEntitlement());
+      // Back from Google. A device that already holds a licence is checked (and
+      // tied to this account) right here instead of asking for the code again.
+      getCurrentAccount()
+        .then(() => getEntitlement())
+        .then((ent) => (ent.license ? verifyAndUpdate() : null))
+        .catch((e) => console.warn('[activate] check failed', e))
+        .then(() => refreshEntitlement());
     } else {
       refreshEntitlement();
     }

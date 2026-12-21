@@ -22,9 +22,10 @@ import {
   configureIdentity,
   clearIdentityData,
   saveAuthSession,
+  saveLicenseRecord,
   getLicenseRecord,
 } from '../../js/identity-store.js';
-import { getEntitlement, ENTITLEMENT_STATE } from '../../js/entitlement.js';
+import { getEntitlement, verifyAndUpdate, ENTITLEMENT_STATE } from '../../js/entitlement.js';
 import { resetTrustedTime } from '../../js/clock.js';
 import { activateLicense, bindLicense, verifyLicense } from '../../js/license-client.js';
 import { createFakeIndexedDB } from './fake-indexeddb.mjs';
@@ -181,6 +182,99 @@ test('REGRESSION: the activation session token survives storage so verify works'
     const verifyCall = seen.find((call) => call.path.endsWith('/verify'));
     assert.ok(verifyCall, 'verify must have been requested');
     assert.equal(verifyCall.body.sessionToken, 'tok-1');
+  } finally {
+    await teardownIdentity();
+  }
+});
+
+/** A bound, active shop: what every device looks like on a normal day. */
+async function activeShop() {
+  await saveAuthSession({
+    googleSub: 'google-sub-1',
+    email: 'owner@example.test',
+    displayName: 'Owner',
+    expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000,
+  });
+  const { fetchImpl, seen } = scriptedFetch({
+    activate: ({ body }) => ({
+      ok: true, license: ACTIVE_LICENSE, sessionToken: 'tok-1', linkedAccountId: body.accountId ?? null, serverTime: Date.now(),
+    }),
+  });
+  await activateLicense('SAHER-TEST-0001', { fetchImpl, accountId: 'google-sub-1' });
+  return seen;
+}
+
+const refusing = (code) => scriptedFetch({ verify: () => ({ ok: false, error: { code, message: code }, serverTime: Date.now() }) });
+const accepting = (linkedAccountId = 'google-sub-1') => scriptedFetch({
+  verify: () => ({ ok: true, license: ACTIVE_LICENSE, serverTime: Date.now() }),
+  bind: () => ({ ok: true, license: ACTIVE_LICENSE, linkedAccountId, serverTime: Date.now() }),
+});
+
+test('activation ties the code to the signed-in account in one request', async () => {
+  await setupIdentity();
+  try {
+    const seen = await activeShop();
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].body.accountId, 'google-sub-1');
+    const e = await getEntitlement();
+    assert.equal(e.canSell, true);
+    assert.equal(e.licenseBoundTo, 'google-sub-1');
+  } finally {
+    await teardownIdentity();
+  }
+});
+
+for (const [code, state] of [
+  ['LICENSE_SUSPENDED', 'SUSPENDED'],
+  ['LICENSE_REVOKED', 'REVOKED'],
+  ['LICENSE_EXPIRED', 'EXPIRED'],
+]) {
+  test(`a shop stops selling when the server answers ${code}, and comes back when it is lifted`, async () => {
+    await setupIdentity();
+    try {
+      await activeShop();
+      const stopped = await verifyAndUpdate({ fetchImpl: refusing(code).fetchImpl });
+      assert.equal(stopped.entitlement.state, ENTITLEMENT_STATE[state]);
+      assert.equal(stopped.entitlement.canSell, false);
+
+      const back = await verifyAndUpdate({ fetchImpl: accepting().fetchImpl });
+      assert.equal(back.entitlement.canSell, true, 'lifting the stop must need no code');
+    } finally {
+      await teardownIdentity();
+    }
+  });
+}
+
+test('a fault on our side never stops a paying shop', async () => {
+  await setupIdentity();
+  try {
+    await activeShop();
+    for (const code of ['INTERNAL_ERROR', 'HTTP_ERROR', 'INVALID_SESSION', 'RATE_LIMITED']) {
+      const { entitlement } = await verifyAndUpdate({ fetchImpl: refusing(code).fetchImpl });
+      assert.equal(entitlement.canSell, true, code);
+    }
+  } finally {
+    await teardownIdentity();
+  }
+});
+
+test('a licence activated before accounts were tied is tied on the next check', async () => {
+  await setupIdentity();
+  try {
+    await activeShop();
+    await saveLicenseRecord({ linkedAccountId: null });
+    const ok = await verifyAndUpdate({ fetchImpl: accepting().fetchImpl });
+    assert.equal(ok.entitlement.licenseBoundTo, 'google-sub-1');
+
+    // ...and refused when the code already belongs to someone else.
+    await saveLicenseRecord({ linkedAccountId: null });
+    const { fetchImpl } = scriptedFetch({
+      verify: () => ({ ok: true, license: ACTIVE_LICENSE, serverTime: Date.now() }),
+      bind: () => ({ ok: false, error: { code: 'ACCOUNT_MISMATCH', message: 'x' }, serverTime: Date.now() }),
+    });
+    const other = await verifyAndUpdate({ fetchImpl });
+    assert.equal(other.entitlement.state, ENTITLEMENT_STATE.ACCOUNT_MISMATCH);
+    assert.equal(other.entitlement.canSell, false);
   } finally {
     await teardownIdentity();
   }

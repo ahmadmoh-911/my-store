@@ -194,3 +194,13 @@ export function stockByCategory(products) {
     value: list.reduce((t, p) => t + stockOf(p) * (Number(p.costPrice) || 0), 0),
   }));
 }
+
+/** Refund records grouped by the invoice they belong to. */
+export function groupRefunds(refunds) {
+  const map = new Map();
+  for (const r of refunds || []) {
+    if (!map.has(r.originalSaleId)) map.set(r.originalSaleId, []);
+    map.get(r.originalSaleId).push(r);
+  }
+  return map;
+}

@@ -90,7 +90,7 @@ export function openLotPicker({ productId, name, size, color, qty, lots, onPick,
   if (!ordered.length) return;
 
   const currency = 'ILS'; // the app is priced in shekels (db.js forces it)
-  const variantLabel = [size || 'مقاس واحد', color || 'بدون لون'].filter(Boolean).join(' · ');
+  const variantLabel = [size, color].filter(Boolean).join(' · ');
 
   const listHost = el('div.lotpick__list');
 
@@ -161,7 +161,7 @@ export function openLotPicker({ productId, name, size, color, qty, lots, onPick,
         'div',
         { style: 'min-width:0' },
         el('b', { style: 'font-size:16px;display:block', text: name || 'منتج' }),
-        el('span.tiny.muted', { text: `${variantLabel} — لهذا الصنف أكثر من سعر بيع على الرف` })
+        el('span.tiny.muted', { text: `${variantLabel ? `${variantLabel}: ` : ''}في عندك أكثر من سعر لهالصنف` })
       )
     ),
     el(

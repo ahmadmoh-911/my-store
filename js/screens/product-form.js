@@ -9,7 +9,7 @@
  */
 import { icon } from '../icons.js';
 import {
-  el, fromHTML, clear, escapeHTML, moneyHTML, num, uid,
+  el, fromHTML, clear, escapeHTML, moneyHTML, num, uid, curSymbol,
   processImage, pickFile, readFileAsDataURL, wait, confetti,
 } from '../utils.js';
 import {
@@ -17,7 +17,7 @@ import {
 } from '../db.js';
 import { pageHead, openModal, confirmDialog, celebrate, promptDialog, toast, pinDialog } from '../components.js';
 import { scanBarcode } from '../scanner.js';
-import { navigate } from '../router.js';
+import { navigate, setLeaveGuard } from '../router.js';
 
 const NO_SIZE = ''; // shown as "—" when the product has no size breakdown
 
@@ -76,7 +76,18 @@ async function boot(root, host, id) {
   }
 
   clear(host);
-  host.appendChild(buildForm(draft, settings, id));
+  host.appendChild(buildForm(draft, settings, id, products));
+
+  const before = fingerprint(draft);
+  setLeaveGuard(async () =>
+    fingerprint(draft) === before ||
+    confirmDialog({
+      title: 'تطلع بدون حفظ؟',
+      message: 'اللي كتبته بهالمنتج ما انحفظ لسا.',
+      confirmLabel: 'اطلع بدون حفظ',
+      cancelLabel: 'كمّل تعديل',
+      danger: true,
+    }));
 }
 
 /* ------------------------------------------------------------------ *
@@ -108,6 +119,13 @@ function hydrate(p, settings) {
   return d;
 }
 
+/** Everything the owner can change, as one string: equal means nothing to lose. */
+const fingerprint = (d) =>
+  JSON.stringify([
+    d.name, d.sku, d.category, d.description, String(d.price), String(d.costPrice), d.image,
+    [...d.sizes].sort(), [...d.colors].sort(), [...d.qty].filter(([, n]) => n > 0).sort(),
+  ]);
+
 const uniq = (a) => [...new Set(a.filter((s) => s !== null && s !== undefined))];
 const key = (s, c) => `${s || NO_SIZE}|${c || NO_SIZE}`;
 
@@ -119,8 +137,10 @@ function buildVariants(d) {
     return out;
   }
   // Otherwise cross product (empty string in either dimension is treated as "no value")
-  for (const s of d.sizes) {
-    for (const c of d.colors) {
+  // Sizes without colours (or the other way round) are one row per size: an
+  // empty list on one side must not multiply the other down to nothing.
+  for (const s of d.sizes.length ? d.sizes : [NO_SIZE]) {
+    for (const c of d.colors.length ? d.colors : [NO_SIZE]) {
       out.push({ size: s, color: c, quantity: Number(d.qty.get(key(s, c))) || 0 });
     }
   }
@@ -131,7 +151,7 @@ function buildVariants(d) {
  * Form
  * ------------------------------------------------------------------ */
 
-function buildForm(d, settings, editingId) {
+function buildForm(d, settings, editingId, products = []) {
   const wrap = el('div', { id: 'product-form' });
   const cur = settings.currency;
 
@@ -306,6 +326,19 @@ function buildForm(d, settings, editingId) {
   let sizeLibrary = null;
   let colorLibrary = null;
 
+  /**
+   * A product saved without sizes carries one nameless size. Once a real one is
+   * picked that empty row goes, unless pieces are still counted on it.
+   */
+  function dropEmptyNameless() {
+    if (d.sizes.some((s) => s !== NO_SIZE) && !buildVariants(d).some((v) => v.size === NO_SIZE && v.quantity > 0)) {
+      d.sizes = d.sizes.filter((s) => s !== NO_SIZE);
+    }
+    if (d.colors.some((c) => c !== NO_SIZE) && !buildVariants(d).some((v) => v.color === NO_SIZE && v.quantity > 0)) {
+      d.colors = d.colors.filter((c) => c !== NO_SIZE);
+    }
+  }
+
   function toggle(list, value) {
     const i = list.indexOf(value);
     if (i < 0) list.push(value);
@@ -438,7 +471,9 @@ function buildForm(d, settings, editingId) {
     if (gate.open) return true;
     const ok = await pinDialog({
       title: 'المقاسات والكميات محمية',
-      hint: 'أدخل رمز المتجر لتعديل مقاسات وألوان وكميات منتج قائم. الأسعار والاسم والصور غير مقفلة.',
+      hint: (settings.editPin || '0000') === '0000'
+        ? 'القفل بيحمي الكميات من كبسة غلط. الرمز الأصلي 0000، وبتقدر تغيّره من الإعدادات.'
+        : 'القفل بيحمي الكميات من كبسة غلط. اكتب الرمز اللي حطيته بالإعدادات.',
       pin: settings.editPin || '0000',
     });
     if (!ok) return false;
@@ -468,7 +503,7 @@ function buildForm(d, settings, editingId) {
           'div.form-lock__txt',
           {},
           el('b', { text: 'المقاسات والألوان والكميات محمية' }),
-          el('span.tiny', { text: 'أدخل رمز المتجر لتعديلها. باقي البيانات قابلة للتعديل.' })
+          el('span.tiny', { text: 'اضغط «فتح» لتعديلها. وصلتك بضاعة؟ استعمل «تجديد الكمية» بدالها.' })
         ),
         el('button.btn.btn--soft.btn--sm', { type: 'button', text: 'فتح', onClick: unlock })
       )
@@ -525,7 +560,7 @@ function buildForm(d, settings, editingId) {
         `span.margin-chip${diff <= 0 ? '.is-bad' : ''}`,
         {},
         fromHTML(icon(diff <= 0 ? 'alert' : 'trendingUp')),
-        el('span', { text: diff <= 0 ? 'خسارة متوقعة' : `هامش ربح ${pct.toFixed(0)}% · ${num(diff)} ${cur}` })
+        el('span', { text: diff <= 0 ? 'خسارة متوقعة' : `هامش ربح ${pct.toFixed(0)}% · ${num(diff)} ${curSymbol(cur)}` })
       )
     );
   }
@@ -563,6 +598,7 @@ function buildForm(d, settings, editingId) {
 
   /* --- matrix rendering ---------------------------------------------- */
   function paintMatrix() {
+    dropEmptyNameless();
     clear(matrixHost);
 
     // No sizes AND no colors → single quantity input
@@ -576,6 +612,8 @@ function buildForm(d, settings, editingId) {
         value: stored ? String(stored) : '',
         style: 'width:100%;max-width:140px;font-size:16px;padding:10px 12px',
         onfocus: (e) => e.target.select(),
+        // pieces are whole: "2.5" is shown as the 2 that will be saved
+        onblur: (e) => { const v = Number(d.qty.get(k)) || 0; e.target.value = v ? String(v) : ''; },
         oninput: (e) => {
           const v = Math.max(0, parseInt(e.target.value || '0', 10) || 0);
           if (v === 0 && e.target.value !== '' && parseFloat(e.target.value) < 0) e.target.value = '';
@@ -625,6 +663,7 @@ function buildForm(d, settings, editingId) {
           placeholder: '0',
           value: stored ? String(stored) : '',
           onfocus: (e) => e.target.select(),
+          onblur: (e) => { const v = Number(d.qty.get(k)) || 0; e.target.value = v ? String(v) : ''; },
           oninput: (e) => {
             const v = Math.max(0, parseInt(e.target.value || '0', 10) || 0);
             // Emptied rather than zeroed, so "no stock" and "a bad value" do not
@@ -667,7 +706,9 @@ function buildForm(d, settings, editingId) {
   function paintSummary() {
     const host = root()?.querySelector('#stock-summary');
     if (!host) return;
-    const total = [...d.qty.values()].reduce((t, v) => t + (Number(v) || 0), 0);
+    // counted from what will be saved: a removed size no longer adds its pieces
+    const variants = buildVariants(d);
+    const total = variants.reduce((t, v) => t + v.quantity, 0);
     const threshold = Number(settings.lowStockThreshold) || 5;
     clear(host);
     host.appendChild(
@@ -676,7 +717,7 @@ function buildForm(d, settings, editingId) {
         { style: `display:flex;gap:12px;align-items:center;padding:12px 14px;border-radius:12px;background:${total === 0 ? 'var(--danger-tint)' : 'var(--brass-tint)'};flex-wrap:wrap` },
         fromHTML(icon(total === 0 ? 'alert' : 'package')),
         el('b', { style: 'font-size:15px', text: `${total} قطعة في المخزون` }),
-        el('span.tiny', { style: 'color:var(--ink-3);margin-inline-start:auto', text: `${d.sizes.length * d.colors.length} تركيبة` }),
+        el('span.tiny', { style: 'color:var(--ink-3);margin-inline-start:auto', text: variants.length > 1 ? `موزعة على ${variants.length} مقاس/لون` : '' }),
         total > 0 && total <= threshold
           ? el('span.badge.badge--low', { text: 'ضمن حد النقص' })
           : null
@@ -794,13 +835,44 @@ function buildForm(d, settings, editingId) {
     root()?.querySelectorAll('.field.has-error').forEach((f) => f.classList.remove('has-error'));
   }
 
+  /** Things that are allowed but are nearly always a slip. Asked, not refused. */
+  async function confirmOddities() {
+    const sku = d.sku.trim();
+    // Only when it is new or changed: an accepted duplicate is not asked again.
+    const before = String(products.find((p) => p.id === d.id)?.sku || '').trim();
+    const twin = sku && sku !== before && products.find((p) => p.id !== d.id && String(p.sku || '').trim() === sku);
+    if (twin && !(await confirmDialog({
+      title: 'الباركود مستعمل',
+      message: `نفس الباركود موجود على «${twin.name}». لما تمسحه وقت البيع ممكن يطلع المنتج الغلط.`,
+      confirmLabel: 'احفظ على أي حال',
+      cancelLabel: 'رجوع للتعديل',
+    }))) return false;
+    if (Number(d.costPrice) > Number(d.price) && !(await confirmDialog({
+      title: 'سعر البيع أقل من التكلفة',
+      message: `بتخسر ${num(Number(d.costPrice) - Number(d.price))} ${curSymbol(cur)} بكل قطعة.`,
+      confirmLabel: 'احفظ على أي حال',
+      cancelLabel: 'رجوع للتعديل',
+    }))) return false;
+    return true;
+  }
+
+  let saving = false;
   async function submit(again) {
+    if (saving) return;
     const errs = validate();
     if (errs.length) {
       toast('راجع الحقول المميزة بالأحمر', 'err');
       const f = root()?.querySelector('.field.has-error');
       f?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       f?.querySelector('input,textarea')?.focus({ preventScroll: true });
+      return;
+    }
+
+    saving = true;
+    saveBtn.disabled = true;
+    const release = () => { saving = false; saveBtn.disabled = false; };
+    if (!(await confirmOddities())) {
+      release();
       return;
     }
 
@@ -818,7 +890,15 @@ function buildForm(d, settings, editingId) {
       createdAt: d.createdAt,
     };
 
-    await saveProduct(rec);
+    try {
+      await saveProduct(rec);
+    } catch (err) {
+      console.error('[product] save failed', err);
+      toast(`ما انحفظ المنتج: ${err?.message || err}`, 'err', 5000);
+      release();
+      return;
+    }
+    setLeaveGuard(null); // nothing left to lose
 
     const ok = await celebrate({
       title: editingId ? 'تم حفظ التعديلات' : 'تمت إضافة المنتج',
@@ -834,7 +914,7 @@ function buildForm(d, settings, editingId) {
       d.image = '';
       d.qty = new Map();
       clear(wrap);
-      const fresh = buildForm(d, settings, null);
+      const fresh = buildForm(d, settings, null, products);
       wrap.replaceWith(fresh);
       fresh.querySelector('input')?.focus();
       return;
@@ -853,6 +933,7 @@ function buildForm(d, settings, editingId) {
     });
     if (!yes) return;
     await deleteProduct(d.id);
+    setLeaveGuard(null);
     import('./products.js').then((m) => m.invalidate());
     toast('تم حذف المنتج', 'ok');
     navigate('products');

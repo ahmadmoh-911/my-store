@@ -844,3 +844,7 @@ h1, h2, h3, h4, h5 {
 @media (max-height: 500px) and (orientation: landscape) {
   :root { --bottomnav-h: 54px; }
 }
+
+/* The hidden attribute always wins, whatever display a class sets. Without this
+   a hidden field with its own layout stayed on screen. */
+[hidden] { display: none !important; }

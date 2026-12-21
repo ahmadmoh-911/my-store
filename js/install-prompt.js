@@ -17,6 +17,8 @@ import { el, fromHTML } from './utils.js';
 import { icon } from './icons.js';
 import { openSheet, toast } from './components.js';
 import { isNative } from './native.js';
+import { isInterim } from './build-config.js';
+import { getEntitlement } from './entitlement.js';
 import { listProducts, getSettings } from './db.js';
 import { lowStockProducts } from './analytics.js';
 
@@ -46,9 +48,25 @@ export function isStandalone() {
 
 const canNotify = () => typeof window !== 'undefined' && 'Notification' in window;
 
+/** The Android file is offered only when there is one to download. */
+async function apkReady() {
+  try {
+    const res = await fetch('/download/storehub.apk', { method: 'HEAD' });
+    return res.ok && !/text\/html/i.test(res.headers.get('content-type') || '');
+  } catch {
+    return false;
+  }
+}
+
 export async function maybeShowInstallPrompt() {
   maybeDailyLowStockNotice();
-  if (document.querySelector('.sheet')) return; // never over something the owner opened
+  if (document.querySelector('.sheet, .modal')) return; // never over something the owner opened
+  if (/^#\/?(activat|interim)/.test(location.hash)) return; // first things first
+  try {
+    if (!isInterim() && !(await getEntitlement()).canSell) return;
+  } catch {
+    return;
+  }
   const until = Number(ls.get(SNOOZE_KEY)) || 0;
   if (Date.now() < until) return;
 
@@ -63,7 +81,7 @@ export async function maybeShowInstallPrompt() {
   let sheet = null;
   const done = () => sheet && sheet.close();
 
-  if (!installed && kind === 'android') {
+  if (!installed && kind === 'android' && (await apkReady())) {
     body.appendChild(
       el(
         'div.getapp__block',

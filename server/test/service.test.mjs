@@ -274,7 +274,7 @@ test('11. rejects a revoked licence, permanently', () => {
     app.service.revoke(license.id, 'refund issued');
 
     assertCode(() => app.service.activate({ licenseCode: code, installId: 'i' }), ERROR_CODES.LICENSE_REVOKED);
-    assertCode(() => app.service.verify({ sessionToken: token }), ERROR_CODES.INVALID_SESSION);
+    assertCode(() => app.service.verify({ sessionToken: token }), ERROR_CODES.LICENSE_REVOKED);
 
     // Revocation is final. "Reactivate" must not be a way back in.
     assertCode(() => app.service.reactivate(license.id), ERROR_CODES.LICENSE_REVOKED);
