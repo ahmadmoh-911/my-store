@@ -226,7 +226,11 @@ export async function performBackup(deps) {
  * @returns {Promise<object>} the result of `prepareRestore`, or a failure
  */
 export async function fetchPreparedBackup(deps) {
-  return fetchLatestBackup(deps);
+  // Callers hold the key as `accessToken` (as performBackup takes it); the
+  // Drive client reads `token`. Without this mapping every restore went to
+  // Google with no key and was refused.
+  const { accessToken, token, ...rest } = deps || {};
+  return fetchLatestBackup({ ...rest, token: token || accessToken });
 }
 
 /**
