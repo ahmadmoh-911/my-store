@@ -35,6 +35,9 @@ import { isAuthenticatedLocally, getCurrentAccount } from './auth-client.js';
  */
 const SW_UPDATE_AFTER_MS = 3000;
 
+/** How often an app left open looks for an update. */
+const SW_UPDATE_EVERY_MS = 15 * 60 * 1000;
+
 /**
  * Set once the page has reloaded itself into a new worker, so the reload can
  * never become a loop. sessionStorage rather than a module variable because the
@@ -135,6 +138,10 @@ function registerServiceWorker() {
 
       checkForUpdate();
       setTimeout(checkForUpdate, SW_UPDATE_AFTER_MS);
+
+      // A till that stays open and on screen all day fires none of the events
+      // below, so without a timer it would never hear about an update.
+      setInterval(checkForUpdate, SW_UPDATE_EVERY_MS);
 
       // Coming back to a long-lived tab is the other moment an update is
       // likely waiting — this is the "opened the app again" signal on mobile.
