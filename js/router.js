@@ -80,8 +80,10 @@ export const BOTTOM_NAV = [
 ];
 
 export const SIDE_NAV = [
-  { id: 'products', label: 'المخزن', icon: 'package', href: '#/products' },
+  { id: 'dashboard', label: 'الرئيسية', icon: 'dashboard', href: '#/dashboard' },
   { id: 'pos', label: 'بيع جديد', icon: 'store', href: '#/pos' },
+  { id: 'products', label: 'المخزن', icon: 'package', href: '#/products' },
+  { id: 'suppliers', label: 'الموردون', icon: 'truck', href: '#/suppliers' },
   { id: 'reports', label: 'التقارير', icon: 'chart', href: '#/reports' },
   { id: 'settings', label: 'الإعدادات', icon: 'settings', href: '#/settings' },
 ];
@@ -156,8 +158,7 @@ export function renderNav(activeId) {
   clear(sidebar);
   sidebar.innerHTML =
     `<a class="sidebar__brand" href="#/dashboard">` +
-    `<span class="brand__mark">${logoImg()}</span>` +
-    `<span class="sidebar__brand-text"><b>Store Hub</b><span>إدارة متجر الملابس</span></span>` +
+    `<span class="brand__mark">${logoImg('ستور هاب')}</span>` +
     `</a>` +
     `<div class="sidebar__label">القائمة</div>`;
   SIDE_NAV.forEach((item) => sidebar.appendChild(buildNavItem(item, activeId)));

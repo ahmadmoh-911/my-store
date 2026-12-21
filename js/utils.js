@@ -142,7 +142,12 @@ export function money(n, currency = 'ILS') {
 
 /** Markup variant used inside .amount spans. */
 export function moneyHTML(n, currency = 'ILS') {
-  return `${num(n)}<span class="cur">${escapeHTML(currency)}</span>`;
+  return `${num(n)}<span class="cur">${escapeHTML(curSymbol(currency))}</span>`;
+}
+
+/** How a currency is shown on screen: the shekel as ₪, anything else as its code. */
+export function curSymbol(currency = 'ILS') {
+  return currency === 'ILS' ? '₪' : currency;
 }
 
 const AR_MONTHS = [

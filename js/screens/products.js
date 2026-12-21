@@ -4,7 +4,7 @@
  */
 import { icon } from '../icons.js';
 import {
-  el, fromHTML, clear, escapeHTML, debounce, moneyHTML, numInt, uid,
+  el, curSymbol, fromHTML, clear, escapeHTML, debounce, moneyHTML, numInt, uid,
 } from '../utils.js';
 import { listProducts, saveProduct, stockOf, deleteProduct, getSettings } from '../db.js';
 import { lowStockProducts } from '../analytics.js';
@@ -517,7 +517,7 @@ function productCard(p, cur, threshold, index) {
       el(
         'div.pcard__foot',
         {},
-        el('span.pcard__price', { html: `${numInt(p.price)}<small>${escapeHTML(cur)}</small>` })
+        el('span.pcard__price', { html: `${numInt(p.price)}<small>${escapeHTML(curSymbol(cur))}</small>` })
       ),
       el(
         'div.pcard__acts',
@@ -585,7 +585,7 @@ function productRow(p, cur, threshold, index) {
     el(
       'div.prow__end',
       {},
-      el('span.prow__price', { html: `${numInt(p.price)}<small>${escapeHTML(cur)}</small>` }),
+      el('span.prow__price', { html: `${numInt(p.price)}<small>${escapeHTML(curSymbol(cur))}</small>` }),
       stockBadge(stock, threshold, p.createdAt),
       el(
         'div.prow__acts',
