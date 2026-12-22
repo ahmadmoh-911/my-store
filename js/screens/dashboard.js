@@ -65,6 +65,9 @@ async function paintBackupNag(root) {
     ]);
     const ent = await getEntitlement();
     if (!ent || !ent.canSell) return;
+    // Saved to the owner's account: no longer on this device only.
+    const { cloudStatus } = await import('../cloud-sync.js');
+    if ((await cloudStatus()).on) return;
     const drive = await getDriveStatus();
     if (!drive || drive.connected || drive.configured === false || drive.unknown) return;
     const host = root.querySelector('#dash-backup-nag');
