@@ -55,7 +55,7 @@ import {
 import { allocateLots, groupTakesByPrice, lotsOf, takeWithoutLots } from './lot-pricing.js';
 
 export const DB_NAME = 'saher_db';
-export const DB_VERSION = 6;
+export const DB_VERSION = 7;
 
 export const STORES = {
   products: 'products',
@@ -72,6 +72,17 @@ export const STORES = {
   // audit, and the refund record carries the quantities, amounts and timing.
   refunds: 'refunds',
 };
+
+/**
+ * Bookkeeping for saving the shop to the owner's account (js/cloud-outbox.js):
+ * which records changed since they were last saved, and where saving stands. It
+ * is about this device, not the shop, so it is kept out of STORES and out of
+ * every backup file.
+ */
+export const CLOUD_SYNC_STORE = 'cloudSync';
+
+/** @returns {string[]} the stores that hold the shop itself. */
+export const shopStoreNames = (db) => Array.from(db.objectStoreNames).filter((name) => name !== CLOUD_SYNC_STORE);
 
 /* ------------------------------------------------------------------ *
  * Number guards
@@ -239,6 +250,11 @@ export function openDB() {
         console.log('[db] upgraded to version 6 — refunds store created');
       }
 
+      // v7 — what still has to be saved to the owner's account.
+      if (!db.objectStoreNames.contains(CLOUD_SYNC_STORE)) {
+        db.createObjectStore(CLOUD_SYNC_STORE, { keyPath: 'key' });
+      }
+
       console.log('[db] upgraded to version', e.oldVersion, '→', DB_VERSION);
     };
 
@@ -258,12 +274,76 @@ export function openDB() {
   return dbPromise;
 }
 
+/* ------------------------------------------------------------------ *
+ * Marking what changed
+ *
+ * Every write to a shop store also writes a small mark, in the SAME
+ * transaction. So a sale and "this sale is not saved to the account yet" exist
+ * together or not at all: closing the app or losing power between the two is
+ * impossible. There is one mark per record, however often it changes, and marks
+ * are written whether or not saving is switched on.
+ *
+ * `put`, `delete` and `clear` on the store handed to a writer are the marked
+ * ones. A cursor's own `delete()` / `update()` are not: use the store's.
+ * ------------------------------------------------------------------ */
+
+let afterWrite = null;
+
+/** Called after each committed write. One listener: js/cloud-sync.js. */
+export function onShopWrite(listener) {
+  afterWrite = listener;
+}
+
+const markToken = () => cryptoId();
+
+/** Marks the whole shop as replaced; single-record marks are pointless after it. */
+export function markShopReplaced(t, { wiped = false } = {}) {
+  t.objectStore(CLOUD_SYNC_STORE).put({ key: wiped ? 'wiped' : 'reset', token: markToken() });
+}
+
+function markedStores(t) {
+  const replaced = new Set();
+  return (name) => {
+    const os = t.objectStore(name);
+    const mark = (id) => {
+      if (replaced.has(name)) return;
+      t.objectStore(CLOUD_SYNC_STORE).put({ key: `m|${name}|${id}`, store: name, id, token: markToken() });
+    };
+    return {
+      get: (key) => os.get(key),
+      getAll: () => os.getAll(),
+      index: (indexName) => os.index(indexName),
+      openCursor: () => os.openCursor(),
+      put(value) {
+        const req = os.put(value);
+        mark(value[name === STORES.settings ? 'key' : 'id']);
+        return req;
+      },
+      delete(id) {
+        const req = os.delete(id);
+        mark(id);
+        return req;
+      },
+      clear() {
+        const req = os.clear();
+        replaced.add(name);
+        markShopReplaced(t);
+        return req;
+      },
+    };
+  };
+}
+
+const committed = (mode) => {
+  if (mode === 'readwrite' && afterWrite) afterWrite();
+};
+
 function tx(store, mode, run) {
   return openDB().then(
     (db) =>
       new Promise((resolve, reject) => {
-        const t = db.transaction(store, mode);
-        const os = t.objectStore(Array.isArray(store) ? store[0] : store);
+        const t = db.transaction([store, CLOUD_SYNC_STORE], mode);
+        const os = markedStores(t)(store);
         let out;
         try {
           out = run(os, t);
@@ -271,7 +351,10 @@ function tx(store, mode, run) {
           reject(err);
           return;
         }
-        t.oncomplete = () => resolve(out && out.result !== undefined ? out.result : out);
+        t.oncomplete = () => {
+          resolve(out && out.result !== undefined ? out.result : out);
+          committed(mode);
+        };
         t.onerror = () => reject(t.error);
         t.onabort = () => reject(t.error || new Error('transaction aborted'));
       })
@@ -297,7 +380,7 @@ function multiTx(stores, mode, run) {
   return openDB().then(
     (db) =>
       new Promise((resolve, reject) => {
-        const t = db.transaction(stores, mode);
+        const t = db.transaction([...stores, CLOUD_SYNC_STORE], mode);
         let out;
         let failure = null;
         // Abort first, reject after: the transaction's own onabort is the single
@@ -313,7 +396,7 @@ function multiTx(stores, mode, run) {
           }
         };
         try {
-          out = run(t.objectStore.bind(t), t, fail);
+          out = run(markedStores(t), t, fail);
         } catch (err) {
           // A synchronous throw may have left requests queued; abort so none of
           // them can commit without the rest.
@@ -321,7 +404,10 @@ function multiTx(stores, mode, run) {
           reject(err);
           return;
         }
-        t.oncomplete = () => resolve(out);
+        t.oncomplete = () => {
+          resolve(out);
+          committed(mode);
+        };
         t.onerror = () => reject(failure || t.error || new Error('transaction failed'));
         t.onabort = () => reject(failure || t.error || new Error('transaction aborted'));
       })
@@ -1564,7 +1650,7 @@ export function deleteSupplier(id) {
       req.onsuccess = () => {
         const cur = req.result;
         if (!cur) return;
-        if (cur.value.supplierId === id) cur.delete();
+        if (cur.value.supplierId === id) store(name).delete(cur.value.id);
         cur.continue();
       };
     }
@@ -1793,7 +1879,7 @@ export async function rebuildStockBatches(productId) {
     req.onsuccess = (ev) => {
       const cur = ev.target.result;
       if (cur) {
-        cur.delete();
+        store(STORES.stockBatches).delete(cur.value.id);
         cur.continue();
       }
     };
@@ -2324,15 +2410,12 @@ export async function importAll(data) {
  * new shop, so it starts from the defaults.
  */
 export async function clearAll() {
-  await Promise.all([
-    clearStore(STORES.products),
-    clearStore(STORES.sales),
-    clearStore(STORES.purchases),
-    clearStore(STORES.suppliers),
-    clearStore(STORES.supplierInvoices),
-    clearStore(STORES.supplierPayments),
-    clearStore(STORES.settings),
-  ]);
+  const names = Object.values(STORES);
+  await multiTx(names, 'readwrite', (store, t) => {
+    for (const name of names) store(name).clear();
+    // An emptied device must not empty the copy saved on the account.
+    markShopReplaced(t, { wiped: true });
+  });
 }
 
 /* ------------------------------------------------------------------ *

@@ -91,6 +91,7 @@ export function getDefaultBase(group) {
     case 'license': return '/api/license';
     case 'auth':    return '/api/auth';
     case 'drive':   return '/api/drive';
+    case 'shop':    return '/api/shop';
     default:        throw new Error(`Unknown API group: ${group}`);
   }
 }
