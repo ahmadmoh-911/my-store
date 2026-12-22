@@ -119,7 +119,7 @@ export function cloudSettingsBody() {
       : {
         title: 'حفظ المحل على حسابك؟',
         message:
-          'بضاعتك وفواتيرك ومورّدينك بينحفظوا على سيرفرنا تحت حسابك بجوجل، وبس إنت بتفتحهم.\n' +
+          'بضاعتك وفواتيرك ومورّدينك بينحفظوا على سيرفرنا تحت حسابك بجوجل، وبترجّعهم على أي جهاز تدخل منه بهاد الحساب.\n' +
           'الصور بتضل على جهازك.\nفيك توقف الحفظ أو تحذف النسخة بأي وقت.',
         confirmLabel: 'موافق، احفظ',
       });
@@ -206,11 +206,20 @@ export function cloudSettingsBody() {
     await paint();
   }
 
+  // Saving that has just switched itself off leaves `copy` out of date: ask again.
+  let wasOn = false;
+  async function repaint() {
+    const { on } = await cloudStatus();
+    const turnedOff = wasOn && !on;
+    wasOn = on;
+    await (turnedOff ? refresh() : paint());
+  }
+
   const stop = onCloudChange(() => {
     if (!root.isConnected) stop();
-    else paint();
+    else repaint();
   });
-  paint().then(refresh).catch((err) => console.error('[cloud] settings', err));
+  repaint().then(refresh).catch((err) => console.error('[cloud] settings', err));
   return root;
 }
 
