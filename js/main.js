@@ -10,12 +10,13 @@
  *   6. remember the install prompt for the Settings screen
  */
 import { icon, logoImg } from './icons.js';
-import { el, fromHTML, clear, escapeHTML, wait } from './utils.js';
+import { el, fromHTML, clear, escapeHTML, wait, greeting } from './utils.js';
 import { getSettings, listProducts } from './db.js';
 import { lowStockProducts } from './analytics.js';
 import { seedIfEmpty } from './seed.js';
 import { toast, closeTopOverlay } from './components.js';
 import { startRouter, renderNav, setLowStockCount, onRoute, navigate, getPath } from './router.js';
+import { mountPullRefresh } from './pull-refresh.js';
 import { mountCartBar, cartAffordanceVisible, openCart } from './cart-bar.js';
 import { isNative, onNativeBack, minimizeApp } from './native.js';
 import { platformInfo } from './platform.js';
@@ -425,14 +426,21 @@ function wireGlobalHandlers() {
  * ------------------------------------------------------------------ */
 
 /**
- * How long the splash is guaranteed to stay on screen.
- *
- * A fast phone used to get a splash that flashed and vanished, which reads as
- * a glitch rather than as an app opening. 2.5s is the floor — if the data is
- * ready earlier the splash simply waits; if it is slower the splash comes
- * down as soon as the screen behind it is actually painted.
+ * How long the welcome screen is guaranteed to stay before the shutter lifts.
+ * Shorter than this it flashes past and reads as a glitch. A refresh is someone
+ * waiting to get back to work, so its loader only stays long enough to be seen.
  */
-const SPLASH_MIN_MS = 2500;
+const SPLASH_MIN_MS = 1900;
+const REFRESH_MIN_MS = 450;
+
+/** Writes "صباح الخير / أحمد" on the shutter; without a name, only the greeting. */
+function paintGreeting() {
+  const host = document.getElementById('boot-greet');
+  if (!host) return;
+  const who = (currentSettings?.ownerName || '').trim();
+  host.classList.toggle('is-long', who.length > 8);
+  host.replaceChildren(el('span', { text: greeting() }), ...(who ? [el('b', { text: who })] : []));
+}
 
 /**
  * Performs the licence entitlement check on startup.
@@ -637,6 +645,7 @@ async function boot() {
     console.error('[boot] settings failed', err);
     currentSettings = null;
   }
+  paintGreeting();
 
   // A first run stays genuinely empty — no demo products, no demo sales, no
   // opening balance. The demo catalogue is still available (the test harness
@@ -738,10 +747,12 @@ async function boot() {
   shell.hidden = false;
   // let the first screen paint, then hold the splash for the rest of its time
   await wait(40);
-  const remaining = SPLASH_MIN_MS - (performance.now() - openedAt);
+  const refreshed = document.documentElement.classList.contains('is-refresh');
+  const remaining = (refreshed ? REFRESH_MIN_MS : SPLASH_MIN_MS) - (performance.now() - openedAt);
   if (remaining > 0) await wait(remaining);
   splash.classList.add('is-done');
-  setTimeout(() => splash.remove(), 420);
+  setTimeout(() => splash.remove(), refreshed ? 280 : 720);
+  mountPullRefresh();
 
   wireConnectivity();
   wireInstallPrompt();
@@ -763,7 +774,6 @@ boot().catch((err) => {
   const splash = document.getElementById('boot');
   if (splash) {
     splash.innerHTML =
-      `<div class="boot__name">تعذّر تشغيل التطبيق</div>` +
-      `<p style="color:#a08b8f;font-size:13px;max-width:280px;text-align:center;margin-top:6px">${escapeHTML(err.message || String(err))}</p>`;
+      `<div class="boot__error"><b>تعذّر تشغيل التطبيق</b><p>${escapeHTML(err.message || String(err))}</p></div>`;
   }
 });

@@ -255,13 +255,6 @@ body::before { display: none; }
 .ember__blob--3 { width: 70vmax; height: 70vmax; bottom: -30vmax; right: -20vmax; background: radial-gradient(closest-side, rgba(255, 107, 125, 0.16), transparent); }
 
 /* --------------------------------------------------------------------------
-   Splash: the logo itself, large, on the dark — no plate behind it
-   -------------------------------------------------------------------------- */
-.boot__mark { width: min(62vw, 240px); height: auto; aspect-ratio: 424 / 425; border-radius: 0; background: none; overflow: visible; box-shadow: none; }
-.boot__mark img { object-fit: contain; animation: boot-logo 900ms var(--spring) both; filter: drop-shadow(0 10px 40px rgba(255, 31, 61, 0.35)); }
-@keyframes boot-logo { from { opacity: 0; transform: scale(0.86); } }
-
-/* --------------------------------------------------------------------------
    Top bar: logo · store name (with connection state) · actions
    -------------------------------------------------------------------------- */
 .topbar { gap: 10px; }
@@ -355,9 +348,9 @@ body.is-offline .store-title__net-ico { color: var(--warning); }
   border: 1px solid rgba(255, 255, 255, 0.1);
   box-shadow: var(--glass-edge);
 }
-.tape-card__top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-.tape-card__hello { margin: 0; font-size: 12px; color: #b8b8c0; }
-.tape-card__label { margin: 2px 0 0; font-size: 14px; font-weight: 700; color: #f2f2f5; }
+.tape-card__top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.tape-card__hello { margin: 0 0 10px; font-family: var(--font-display); font-size: clamp(22px, 6.4vw, 28px); font-weight: 800; line-height: 1.4; color: #fff; overflow-wrap: anywhere; }
+.tape-card__label { margin: 0; min-width: 0; font-size: 14px; font-weight: 700; color: #f2f2f5; }
 .daystep { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(0, 0, 0, 0.28); border: 1px solid var(--line); flex: none; }
 .daystep__btn { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; color: #e5e5ea; transition: transform 300ms var(--spring); }
 .daystep__btn:active { transform: scale(0.85); }

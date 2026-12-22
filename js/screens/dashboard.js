@@ -6,7 +6,7 @@
  * and the day's invoices. Trends and breakdowns live in Reports.
  */
 import { icon } from '../icons.js';
-import { el, fromHTML, clear, countUp, num, numInt, moneyHTML, fmtDate, fmtDayName, addDays, startOfDay } from '../utils.js';
+import { el, fromHTML, clear, countUp, num, numInt, moneyHTML, fmtDate, fmtDayName, greeting, addDays, startOfDay } from '../utils.js';
 import { stockOf } from '../db.js';
 import {
   loadAll, salesOn, salesBetween, revenue, orderCount, avgBasket, profit,
@@ -219,20 +219,15 @@ function renderHero(root, sales, settings, refresh, refunds = []) {
   const p = Math.max(0, Math.min(1, goal ? rev / goal : 0));
   const left = Math.max(0, goal - rev);
 
-  const h = new Date().getHours();
-  const hello = h < 12 ? 'صباح الخير' : 'مساء الخير';
+  const hello = greeting();
   const who = (settings.ownerName || '').trim();
 
+  host.appendChild(el('p.tape-card__hello', { text: who ? `${hello}، ${who}` : hello }));
   host.appendChild(
     el(
       'div.tape-card__top',
       {},
-      el(
-        'div',
-        { style: 'min-width:0' },
-        el('p.tape-card__hello', { text: who ? `${hello}، ${who}` : hello }),
-        el('p.tape-card__label', { text: today ? 'مبيعات اليوم' : `مبيعات ${fmtDayName(day)} ${fmtDate(day)}` })
-      ),
+      el('p.tape-card__label', { text: today ? 'مبيعات اليوم' : `مبيعات ${fmtDayName(day)} ${fmtDate(day)}` }),
       el(
         'div.daystep',
         { role: 'group', 'aria-label': 'التنقل بين الأيام' },
