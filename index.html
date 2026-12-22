@@ -4,6 +4,8 @@
   <meta charset="utf-8" />
   <!-- Old GitHub Pages link → live server (no-op everywhere else). -->
   <script src="js/legacy-host.js"></script>
+  <!-- Tells a refresh from an opening, before the first paint. -->
+  <script src="js/boot-mode.js"></script>
   <meta
     name="viewport"
     content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
@@ -14,7 +16,7 @@
   <!-- PWA / installability -->
   <link rel="manifest" href="manifest.json" />
   <meta name="theme-color" content="#050304" />
-  <meta name="color-scheme" content="light" />
+  <meta name="color-scheme" content="dark" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
   <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -40,16 +42,20 @@
   <link rel="stylesheet" href="css/ember.css" />
 </head>
 <body>
-  <!-- Boot splash: shown until the first screen is rendered, then removed.
-       Uses the same shimmer as the skeleton loaders so there is never a white flash. -->
+  <!-- Welcome screen: the shop's roller shutter. It carries the logo and the
+       owner's name, then lifts to reveal the first screen. On a refresh (html.is-refresh, set by
+       js/boot-mode.js) only the short tape loader is shown. -->
   <div class="boot" id="boot" role="status" aria-live="polite">
-    <!-- The official Store Hub logo, verbatim. The generated square crop keeps the
-         mark square and centred, so it fills this box with no stretching. -->
-    <div class="boot__mark">
-      <img src="icons/logo-mark.png" alt="ستور هاب" width="424" height="425" decoding="async" />
+    <div class="boot__door">
+      <img class="boot__logo" src="icons/logo-mark.png" alt="ستور هاب" width="424" height="425" />
+      <p class="boot__name" id="boot-name"></p>
+      <div class="boot__credit">managed by :&nbsp; Ahmad &amp; Ibrheam</div>
+      <div class="boot__rail"></div>
     </div>
-    <div class="boot__bar"><i></i></div>
-    <div class="boot__credit">managed by :&nbsp; Ahmad &amp; Ibrheam</div>
+    <div class="boot__refresh">
+      <div class="tape-loader"><i></i><span class="reel"><i></i></span></div>
+      <p>جارٍ التحديث…</p>
+    </div>
   </div>
 
   <div class="shell" id="shell" hidden>

@@ -102,6 +102,8 @@ const PRECACHE = [
   './js/native.js',
   './js/scanner.js',
   './js/legacy-host.js',
+  './js/boot-mode.js',
+  './js/pull-refresh.js',
   './js/cart-store.js',
   './js/cart-bar.js',
   './js/checkout.js',
