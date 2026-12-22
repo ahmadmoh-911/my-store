@@ -10,7 +10,7 @@
  *   6. remember the install prompt for the Settings screen
  */
 import { icon, logoImg } from './icons.js';
-import { el, fromHTML, clear, escapeHTML, wait, greeting } from './utils.js';
+import { el, fromHTML, clear, escapeHTML, wait } from './utils.js';
 import { getSettings, listProducts } from './db.js';
 import { lowStockProducts } from './analytics.js';
 import { seedIfEmpty } from './seed.js';
@@ -433,13 +433,13 @@ function wireGlobalHandlers() {
 const SPLASH_MIN_MS = 1900;
 const REFRESH_MIN_MS = 450;
 
-/** Writes "صباح الخير / أحمد" on the shutter; without a name, only the greeting. */
-function paintGreeting() {
-  const host = document.getElementById('boot-greet');
+/** Writes the owner's name on the shutter; without one, the logo stands alone. */
+function paintOwnerName() {
+  const host = document.getElementById('boot-name');
   if (!host) return;
   const who = (currentSettings?.ownerName || '').trim();
   host.classList.toggle('is-long', who.length > 8);
-  host.replaceChildren(el('span', { text: greeting() }), ...(who ? [el('b', { text: who })] : []));
+  host.textContent = who;
 }
 
 /**
@@ -645,7 +645,7 @@ async function boot() {
     console.error('[boot] settings failed', err);
     currentSettings = null;
   }
-  paintGreeting();
+  paintOwnerName();
 
   // A first run stays genuinely empty — no demo products, no demo sales, no
   // opening balance. The demo catalogue is still available (the test harness

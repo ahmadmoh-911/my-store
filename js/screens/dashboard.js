@@ -219,10 +219,14 @@ function renderHero(root, sales, settings, refresh, refunds = []) {
   const p = Math.max(0, Math.min(1, goal ? rev / goal : 0));
   const left = Math.max(0, goal - rev);
 
-  const hello = greeting();
   const who = (settings.ownerName || '').trim();
-
-  host.appendChild(el('p.tape-card__hello', { text: who ? `${hello}، ${who}` : hello }));
+  const hello = el('p.tape-card__hello');
+  const greet = () => { hello.textContent = who ? `${greeting()}، ${who}` : greeting(); };
+  greet();
+  host.appendChild(hello);
+  // The app stays open all day on the counter: morning must turn into evening
+  // without anyone leaving the screen. Stops once this card is gone.
+  const timer = setInterval(() => (hello.isConnected ? greet() : clearInterval(timer)), 30000);
   host.appendChild(
     el(
       'div.tape-card__top',

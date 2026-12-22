@@ -185,7 +185,7 @@ export function fmtDayName(d) {
   return AR_DAYS[(d instanceof Date ? d : new Date(d)).getDay()];
 }
 
-/** The greeting for the time of day, on the welcome screen and the dashboard. */
+/** The dashboard greeting for the time of day, by the device's own clock. */
 export function greeting(now = new Date()) {
   return now.getHours() < 12 ? 'صباح الخير' : 'مساء الخير';
 }

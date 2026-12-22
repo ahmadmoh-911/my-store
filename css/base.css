@@ -130,18 +130,20 @@ h1, h2, h3, h4, h5 {
 
 .boot__logo { width: min(34vw, 150px); height: auto; animation: boot-in 500ms var(--ease-out) both; }
 
-.boot__greet {
+.boot__name {
   margin-top: 26px;
   max-width: 100%;
   text-align: center;
   font-family: var(--font-display);
+  font-size: clamp(60px, 21vw, 136px);
+  font-weight: 900;
+  line-height: 1.3;
   color: #fff;
   overflow-wrap: anywhere;
+  animation: boot-in 500ms var(--ease-out) both;
 }
-.boot__greet span { display: block; font-size: clamp(24px, 7vw, 38px); font-weight: 700; line-height: 1.5; }
-.boot__greet b { display: block; font-size: clamp(60px, 21vw, 136px); font-weight: 900; line-height: 1.3; }
-.boot__greet.is-long b { font-size: clamp(38px, 12vw, 88px); }
-.boot__greet > * { animation: boot-in 500ms var(--ease-out) both; }
+.boot__name:empty { display: none; }
+.boot__name.is-long { font-size: clamp(38px, 12vw, 88px); }
 
 .boot__credit {
   position: absolute;
@@ -286,7 +288,7 @@ h1, h2, h3, h4, h5 {
 .pull.is-armed .pull__label { background: var(--primary-deep); }
 
 @media (prefers-reduced-motion: reduce) {
-  .boot__door, .boot__logo, .boot__greet > * { animation: none; }
+  .boot__door, .boot__logo, .boot__name { animation: none; }
   .boot.is-done { animation: boot-out 260ms both; }
   .boot.is-done::before, .boot.is-done .boot__door { animation: none; }
   .tape-loader > i::before, .tape-loader .reel > i { animation-duration: 4s; }
