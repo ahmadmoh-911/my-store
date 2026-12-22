@@ -34,6 +34,7 @@ import { getDriveStatus, getDriveAccessToken, disconnectDrive, connectDriveInPop
 import { getEntitlement, getEntitlementMessage, verifyAndUpdate, recentlyVerified, ENTITLEMENT_STATE } from '../entitlement.js';
 import { licenceErrorMessage } from './activate.js';
 import { isInterim } from '../build-config.js';
+import { enableNotifications, isStandalone, openInstallSheet } from '../install-prompt.js';
 import { activationStatus, ACTIVATION_TTL_DAYS } from '../interim-activation.js';
 import { runFileExport, runFileImport, backupReminderText } from '../data-transfer-ui.js';
 import { cloudSettingsBody, everyDeviceLine } from '../cloud-ui.js';
@@ -57,44 +58,6 @@ async function boot(host) {
   const s = await getSettings();
   if (!host.isConnected) return;
   clear(host);
-
-  /* --- install banner ------------------------------------------------ */
-  const deferred = window.__saherInstallPrompt;
-  if (deferred && !s.installHintDismissed) {
-    host.appendChild(
-      el(
-        'div.install-banner',
-        {},
-        fromHTML(icon('install')),
-        el(
-          'div.install-banner__txt',
-          {},
-          el('b', { text: 'ثبّت التطبيق على الشاشة الرئيسية' }),
-          el('span', { text: 'يعمل بدون إنترنت وبواجهة ملء الشاشة' })
-        ),
-        el('button.btn.btn--brass', {
-          type: 'button',
-          text: 'تثبيت',
-          onClick: async () => {
-            deferred.prompt();
-            await deferred.userChoice;
-            window.__saherInstallPrompt = null;
-            rebuild();
-          },
-        }),
-        el('button.icon-btn', {
-          type: 'button',
-          'aria-label': 'إخفاء',
-          style: 'color:#e7f4f0',
-          onClick: async () => {
-            await saveSettings({ installHintDismissed: true });
-            rebuild();
-          },
-          html: icon('x'),
-        })
-      )
-    );
-  }
 
   /* --- 1 · store identity -------------------------------------------- *
    * Only three things belong to the shop's identity: what it is called, who
@@ -172,12 +135,12 @@ async function boot(host) {
     notifyBtn.disabled = perm !== 'default';
   };
   notifyBtn.addEventListener('click', async () => {
-    const { enableNotifications } = await import('../install-prompt.js');
     await enableNotifications();
     paintNotify();
   });
   paintNotify();
 
+  const installBtn = isStandalone() ? null : el('button.btn.btn--soft.btn--sm', { id: 'install-app', type: 'button', text: 'تنزيل', onClick: openInstallSheet });
 
   host.appendChild(
     group('settings', 'التفضيلات', 'sliders', [
@@ -186,7 +149,8 @@ async function boot(host) {
       row('نبّهني لما يضل', 'عدد القطع اللي عنده الصنف بيصير «قرب يخلص»', thresholdInput),
       row('رمز تعديل الكميات', 'بينطلب قبل تغيير مقاسات أو كميات منتج محفوظ. الأصلي 0000', pinInput),
       row('عبارة أسفل الفاتورة', null, footerInput),
-      row('الإشعارات', null, notifyBtn)
+      row('الإشعارات', null, notifyBtn),
+      installBtn && row('نزّل البرنامج على جهازك', 'أيقونة على الشاشة الرئيسية', installBtn)
     ])
   );
 

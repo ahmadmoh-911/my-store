@@ -1,30 +1,38 @@
 /**
- * The "get the app" prompt, shown once a few seconds after launch:
+ * The "get the app" prompt, shown on the home screen after launch:
  *
- *   - Android browser: download the APK (the /download page), or install the
- *     web app straight from the browser when Chrome offers it.
+ *   - Android browser: download the APK (the /download page) when there is one,
+ *     or install the web app straight from the browser when Chrome offers it.
+ *     Chrome may offer only after half a minute of use, so the prompt waits for
+ *     it, and then falls back to the steps in the browser's own menu.
  *   - iPhone / iPad (Safari): the three taps to add it to the home screen.
  *   - Everyone who can: turn on notifications.
  *
  * Nothing is shown inside the installed app (standalone / the Android app)
  * except the notifications step, and only while permission was never asked.
- * "لاحقاً" hides it for a week.
+ * "لاحقاً" hides it for a week. Settings opens it at any time.
  *
  * Notifications are local: the app tells the owner once a day when items are
  * running out. There is no push server.
  */
 import { el, fromHTML } from './utils.js';
 import { icon } from './icons.js';
-import { openSheet, toast } from './components.js';
+import { openSheet, hasOpenOverlay, toast } from './components.js';
+import { getPath, onRoute } from './router.js';
 import { isNative } from './native.js';
 import { isInterim } from './build-config.js';
 import { getEntitlement } from './entitlement.js';
 import { listProducts, getSettings } from './db.js';
 import { lowStockProducts } from './analytics.js';
 
-const SNOOZE_KEY = 'storehub.installPrompt.until';
+// .v2: the old key was also set by a sheet that had no way to install in it
+const SNOOZE_KEY = 'storehub.installPrompt.until.v2';
+const INSTALLED_KEY = 'storehub.app.installed'; // also in js/install-capture.js
 const NOTIFY_DAY_KEY = 'storehub.notify.lowStockDay';
 const WEEK = 7 * 24 * 60 * 60 * 1000;
+/** Chrome wants 30 seconds of use before it offers; a little longer than that. */
+const OFFER_WAIT_MS = 40 * 1000;
+const RETRY_MS = 4000;
 
 const ls = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
@@ -49,134 +57,162 @@ export function isStandalone() {
 const canNotify = () => typeof window !== 'undefined' && 'Notification' in window;
 
 /** The Android file is offered only when there is one to download. */
-async function apkReady() {
-  try {
-    const res = await fetch('/download/storehub.apk', { method: 'HEAD' });
-    return res.ok && !/text\/html/i.test(res.headers.get('content-type') || '');
-  } catch {
-    return false;
-  }
+let apkCheck = null;
+const apkReady = () => (apkCheck ??= fetch('/download/storehub.apk', { method: 'HEAD' })
+  .then((res) => res.ok && !/text\/html/i.test(res.headers.get('content-type') || ''))
+  .catch(() => false));
+
+/**
+ * Shows the prompt once per launch, at the first moment that suits: something to
+ * offer, the home screen, and nothing else open. A question that is on screen
+ * (saving to the account, say) delays it and does not cancel it.
+ */
+export function startInstallPrompt() {
+  maybeDailyLowStockNotice();
+  if (isStandalone()) ls.set(INSTALLED_KEY, '1');
+  if (Date.now() < (Number(ls.get(SNOOZE_KEY)) || 0)) return;
+
+  const startedAt = Date.now();
+  let finished = false;
+  let looking = false;
+  const look = async () => {
+    if (finished || looking) return;
+    looking = true;
+    try {
+      finished = await tryToShow(Date.now() - startedAt >= OFFER_WAIT_MS);
+    } catch {
+      /* the next look tries again */
+    }
+    looking = false;
+    if (finished) clearInterval(timer);
+  };
+  const timer = setInterval(look, RETRY_MS);
+  window.addEventListener('saher:installable', look);
+  onRoute(look);
+  look();
 }
 
-export async function maybeShowInstallPrompt() {
-  maybeDailyLowStockNotice();
-  if (document.querySelector('.sheet, .modal')) return; // never over something the owner opened
-  if (/^#\/?(activat|interim)/.test(location.hash)) return; // first things first
-  try {
-    if (!isInterim() && !(await getEntitlement()).canSell) return;
-  } catch {
-    return;
-  }
-  const until = Number(ls.get(SNOOZE_KEY)) || 0;
-  if (Date.now() < until) return;
+const canShowNow = () =>
+  getPath() === 'dashboard' && !hasOpenOverlay() && !document.querySelector('.cb-panel.is-open') && document.visibilityState === 'visible';
 
+/** @returns {Promise<boolean>} true when there is nothing left to wait for */
+async function tryToShow(waitedEnough) {
+  if (Date.now() < (Number(ls.get(SNOOZE_KEY)) || 0)) return true; // closed from Settings meanwhile
+  if (!canShowNow()) return false;
+  if (!isInterim() && !(await getEntitlement()).canSell) return false; // first things first
+
+  const installed = isStandalone() || ls.get(INSTALLED_KEY) === '1';
+  const apk = !installed && platformKind() === 'android' && (await apkReady());
+  const waiting = !installed && platformKind() === 'android' && !apk && !window.__saherInstallPrompt;
+  if (waiting && !waitedEnough) return false;
+
+  const body = buildBody({ installed, apk });
+  if (!body) return installed || waitedEnough; // a desktop offer can still come
+  if (!canShowNow()) return false; // the owner moved on while we were checking
+  show(body, installed);
+  return true;
+}
+
+/** From Settings: the same sheet, whenever the owner asks for it. */
+export async function openInstallSheet() {
+  const apk = platformKind() === 'android' && (await apkReady());
+  show(buildBody({ installed: false, apk, asked: true }), false);
+}
+
+let sheet = null;
+const done = () => sheet && sheet.close();
+
+const block = (iconName, title, text, action) =>
+  el(
+    'div.getapp__block',
+    {},
+    el('div.getapp__ico', {}, fromHTML(icon(iconName, 24))),
+    el('div.getapp__txt', {}, el('b', { text: title }), el('span', { text })),
+    action
+  );
+
+const steps = (list) =>
+  el('ol.getapp__steps', {}, ...list.map(([text, iconName], i) =>
+    el('li', {}, el('span.getapp__n', { text: String(i + 1) }), el('span', { text }), fromHTML(icon(iconName, 20)))));
+
+/** @returns {HTMLElement|null} null when there is nothing to offer */
+function buildBody({ installed, apk, asked = false }) {
   const kind = platformKind();
-  const installed = isStandalone();
-  const askNotify = canNotify() && Notification.permission === 'default';
-
-  if (installed && !askNotify) return;
-  if (!installed && kind === 'desktop' && !window.__saherInstallPrompt && !askNotify) return;
-
+  const offer = window.__saherInstallPrompt;
+  const askNotify = !asked && canNotify() && Notification.permission === 'default';
   const body = el('div.getapp');
-  let sheet = null;
-  const done = () => sheet && sheet.close();
 
-  if (!installed && kind === 'android' && (await apkReady())) {
-    body.appendChild(
-      el(
-        'div.getapp__block',
-        {},
-        el('div.getapp__ico', {}, fromHTML(icon('smartphone', 24))),
-        el(
-          'div.getapp__txt',
-          {},
-          el('b', { text: 'نزّل تطبيق الأندرويد' }),
-          el('span', { text: 'بيفتح أسرع وبيشتغل بدون إنترنت' })
-        ),
-        el('a.btn.btn--primary.btn--sm', { href: '/download/', onClick: done }, fromHTML(icon('download', 16)), el('span', { text: 'تنزيل APK' }))
-      )
-    );
+  if (!installed && apk) {
+    body.appendChild(block('smartphone', 'نزّل تطبيق الأندرويد', 'بيفتح أسرع وبيشتغل بدون إنترنت',
+      el('a.btn.btn--primary.btn--sm', { href: '/download/', onClick: done }, fromHTML(icon('download', 16)), el('span', { text: 'تنزيل APK' }))));
   }
 
-  if (!installed && window.__saherInstallPrompt) {
-    body.appendChild(
-      el(
-        'div.getapp__block',
-        {},
-        el('div.getapp__ico', {}, fromHTML(icon('install', 24))),
-        el('div.getapp__txt', {}, el('b', { text: 'ثبّته من المتصفح' }), el('span', { text: 'أيقونة على الشاشة الرئيسية، بدون شريط العنوان' })),
-        el('button.btn.btn--soft.btn--sm', {
-          type: 'button',
-          text: 'تثبيت',
-          onClick: async () => {
-            const e = window.__saherInstallPrompt;
-            if (!e) return;
-            e.prompt();
-            await e.userChoice.catch(() => null);
-            window.__saherInstallPrompt = null;
-            done();
-          },
-        })
-      )
-    );
+  if (!installed && offer) {
+    body.appendChild(block('install', 'نزّل البرنامج على جهازك', 'أيقونة على الشاشة الرئيسية، وبيشتغل بدون إنترنت',
+      el(`button.btn.btn--${apk ? 'soft' : 'primary'}.btn--sm`, {
+        type: 'button',
+        text: 'تنزيل',
+        onClick: async () => {
+          window.__saherInstallPrompt = null; // an offer can be used once
+          offer.prompt();
+          await offer.userChoice.catch(() => null);
+          done();
+        },
+      })));
+  }
+
+  if (!installed && !offer && !apk && kind === 'android') {
+    body.appendChild(el('p.getapp__lead', { text: 'نزّل البرنامج من كروم بثلاث خطوات:' }));
+    body.appendChild(steps([
+      ['اضغط النقط الثلاث ⋮ فوق بكروم', 'more'],
+      ['اختار "إضافة إلى الشاشة الرئيسية" أو "تثبيت التطبيق"', 'squarePlus'],
+      ['اضغط "تثبيت"', 'check'],
+    ]));
+    body.appendChild(el('p.getapp__note', { text: 'ما لقيتها؟ يمكن البرنامج منزّل عندك، دوّر على أيقونته. وإذا فاتح الرابط من واتساب أو فيسبوك، افتحه من كروم.' }));
   }
 
   if (!installed && kind === 'ios') {
     body.appendChild(el('p.getapp__lead', { text: 'ثبّته على الآيفون بثلاث خطوات:' }));
-    body.appendChild(
-      el(
-        'ol.getapp__steps',
-        {},
-        el('li', {}, el('span.getapp__n', { text: '1' }), el('span', { text: 'اضغط زر المشاركة تحت بالشاشة' }), fromHTML(icon('shareUp', 20))),
-        el('li', {}, el('span.getapp__n', { text: '2' }), el('span', { text: 'اختار "إضافة إلى الشاشة الرئيسية"' }), fromHTML(icon('squarePlus', 20))),
-        el('li', {}, el('span.getapp__n', { text: '3' }), el('span', { text: 'اضغط "إضافة" فوق' }), fromHTML(icon('check', 20)))
-      )
-    );
+    body.appendChild(steps([
+      ['اضغط زر المشاركة تحت بالشاشة', 'shareUp'],
+      ['اختار "إضافة إلى الشاشة الرئيسية"', 'squarePlus'],
+      ['اضغط "إضافة" فوق', 'check'],
+    ]));
     if (!canNotify()) {
       body.appendChild(el('p.getapp__note', { text: 'بعدها افتحه من أيقونته، وفعّل الإشعارات من الإعدادات.' }));
     }
   }
 
-  if (askNotify) {
-    body.appendChild(
-      el(
-        'div.getapp__block',
-        {},
-        el('div.getapp__ico', {}, fromHTML(icon('bell', 24))),
-        el('div.getapp__txt', {}, el('b', { text: 'فعّل الإشعارات' }), el('span', { text: 'بنبهك لما صنف يقرب يخلص' })),
-        el('button.btn.btn--soft.btn--sm', {
-          type: 'button',
-          text: 'تفعيل',
-          onClick: async (ev) => {
-            const btn = ev.currentTarget;
-            btn.disabled = true;
-            const ok = await enableNotifications();
-            btn.textContent = ok ? 'مفعّلة' : 'مرفوضة';
-            if (!body.querySelector('a.btn, button.btn:not(:disabled)')) setTimeout(done, 700);
-          },
-        })
-      )
-    );
+  if (asked && !body.childElementCount) {
+    body.appendChild(el('p.getapp__lead', { text: 'افتح الرابط من كروم على الجوال أو الكمبيوتر، ومن قائمة المتصفح ⋮ اختار "تثبيت".' }));
   }
 
-  if (!body.childElementCount) return;
+  if (askNotify) {
+    body.appendChild(block('bell', 'فعّل الإشعارات', 'بنبهك لما صنف يقرب يخلص',
+      el('button.btn.btn--soft.btn--sm', {
+        type: 'button',
+        text: 'تفعيل',
+        onClick: async (ev) => {
+          const btn = ev.currentTarget;
+          btn.disabled = true;
+          const ok = await enableNotifications();
+          btn.textContent = ok ? 'مفعّلة' : 'مرفوضة';
+          if (!body.querySelector('a.btn, button.btn:not(:disabled), .getapp__steps')) setTimeout(done, 700);
+        },
+      })));
+  }
 
+  return body.childElementCount ? body : null;
+}
+
+function show(body, installed) {
   sheet = openSheet({
-    title: installed ? 'الإشعارات' : 'خلّي ستور هاب على جوالك',
+    title: installed ? 'الإشعارات' : 'خلّي ستور هاب على جهازك',
     body,
-    foot: el('button.btn.btn--ghost', {
-      type: 'button',
-      text: 'لاحقاً',
-      onClick: () => {
-        ls.set(SNOOZE_KEY, String(Date.now() + WEEK));
-        done();
-      },
-    }),
-    onClose: () => {
-      // closing by any route counts as "later", so it does not come back on
-      // every launch
-      if (!(Number(ls.get(SNOOZE_KEY)) > Date.now())) ls.set(SNOOZE_KEY, String(Date.now() + WEEK));
-    },
+    foot: el('button.btn.btn--ghost', { type: 'button', text: 'لاحقاً', onClick: done }),
+    // closing by any route counts as "later", so it does not come back on
+    // every launch
+    onClose: () => ls.set(SNOOZE_KEY, String(Date.now() + WEEK)),
   });
 }
 
