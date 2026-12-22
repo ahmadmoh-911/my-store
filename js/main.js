@@ -25,7 +25,7 @@ import { isInterim } from './build-config.js';
 import { refreshInterimGate } from './interim-activation.js';
 import { isAuthenticatedLocally, getCurrentAccount } from './auth-client.js';
 import { watchCloudSaving } from './cloud-sync.js';
-import { announceCloudStops, offerSavedShop } from './cloud-ui.js';
+import { announceCloudStops, keepScreenCurrent, offerCloudSaving } from './cloud-ui.js';
 
 /* ------------------------------------------------------------------ *
  * Service worker
@@ -779,7 +779,8 @@ async function boot() {
   if (!isInterim()) {
     announceCloudStops();
     watchCloudSaving();
-    offerSavedShop();
+    keepScreenCurrent();
+    offerCloudSaving();
   }
 
   console.info('[saher] ready');

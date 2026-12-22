@@ -13,6 +13,7 @@
 
 import { el, fromHTML, isoDate, numInt } from './utils.js';
 import { toast, openModal, confirmDialog, celebrate } from './components.js';
+import { everyDeviceLine } from './cloud-ui.js';
 import { icon } from './icons.js';
 import {
   buildBackupFile, validateBackupFile, verifyFingerprint,
@@ -254,7 +255,8 @@ export async function runFileImport(opts = {}) {
       message:
         `الملف: ${describeCounts(fileCounts(file))}.\n` +
         `الجهاز الآن: ${describeCounts(before.counts)}.\n\n` +
-        'سيُستبدل كل المحتوى الحالي بمحتوى الملف. تُحفظ نسخة تلقائية من بياناتك الحالية قبل الاستبدال، وإن فشل التحقق يُعاد كل شيء كما كان.',
+        'سيُستبدل كل المحتوى الحالي بمحتوى الملف. تُحفظ نسخة تلقائية من بياناتك الحالية قبل الاستبدال، وإن فشل التحقق يُعاد كل شيء كما كان.' +
+        (await everyDeviceLine()),
     });
     if (!yes) return false;
 

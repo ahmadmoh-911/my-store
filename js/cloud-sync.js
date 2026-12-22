@@ -24,9 +24,11 @@ const PROTOCOL = 2;
 const BATCH_RECORDS = 1000;
 const BATCH_CHARS = 1_000_000;
 const AFTER_WRITE_MS = 1500;
-const RETRY_MS = [15_000, 60_000, 5 * 60_000, 15 * 60_000];
+const RETRY_MS = [15_000, 60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
 /** With the live line open this is only a safety net. */
 const LOOK_EVERY_MS = 5 * 60_000;
+/** A shop on one device only needs to hear, sooner or later, of a second one. */
+const ALONE_LOOKS = 6;
 const LOCK = 'storehub-cloud-save';
 
 /**
@@ -128,9 +130,17 @@ async function fetchNews(device, { account, gen, cursor }) {
   return { rows, whole: first.whole, state: { gen: first.gen, cursor: page.next, savedAt: page.savedAt, ...heard(page) } };
 }
 
+/** Keeps what is on this device before another shop's copy takes its place. */
+async function keepSafetyCopy() {
+  const { buildBackupFile, saveSafetySnapshot, readAllStores } = await import('./data-transfer.js');
+  const { products, sales } = await readAllStores();
+  if (products.length || sales.length) await saveSafetySnapshot(await buildBackupFile());
+}
+
 async function joinShop(device, state) {
   const { gen, letter, pushNo } = await client.join({ v: PROTOCOL, device, name: deviceName() }, state.account);
   const news = await fetchNews(device, { account: state.account, gen, cursor: null });
+  await keepSafetyCopy();
   await applyNews({
     ...news,
     discard: true,
@@ -163,6 +173,7 @@ async function sendChanges(device, state) {
 async function takeNews(device) {
   const state = await readCloudState();
   const news = await fetchNews(device, state);
+  if (news.whole) await keepSafetyCopy();
   const { taken, changed } = await applyNews(news);
   if (!taken) throw new CloudError('RETRY');
   return changed > 0;
@@ -281,7 +292,15 @@ export const startSaving = ({ account, replace = false }) => start({ phase: 'ful
  * is downloaded first and then replaces the data in one transaction, so losing
  * the internet half-way changes nothing. Pictures already here stay.
  */
-export const openSharedShop = ({ account }) => start({ phase: 'join', account, replace: false });
+export async function openSharedShop({ account }) {
+  await start({ phase: 'join', account, replace: false });
+  if ((await readCloudState()).phase === 'live') return;
+  // Not left waiting: what is sold here meanwhile would be replaced later on.
+  const reason = lastError || 'RETRY';
+  await stopSaving();
+  await saveCloudState({ stopped: null });
+  throw new CloudError(reason);
+}
 
 export async function stopSaving() {
   if (running) await running;
@@ -292,7 +311,7 @@ export async function stopSaving() {
     await client.leave({ device: await getInstallId() }, account).catch(() => null);
   }
   await dropBatch();
-  await saveCloudState({ on: false, phase: 'full', gen: null, cursor: null, stopped: null, devices: [], notes: [] });
+  await saveCloudState({ on: false, phase: 'full', gen: null, cursor: null, stopped: 'OWNER', devices: [], notes: [] });
   clearTimeout(timer);
   lastError = null;
   announce();
@@ -375,6 +394,13 @@ export function watchCloudSaving() {
     if (document.visibilityState === 'visible') saveNow();
     else keepLine();
   });
-  setInterval(() => { if (navigator.onLine && document.visibilityState === 'visible') saveNow(); }, LOOK_EVERY_MS);
+  let looks = 0;
+  setInterval(async () => {
+    looks += 1;
+    // While something is failing, the retry timer alone decides.
+    if (failures || !navigator.onLine || document.visibilityState !== 'visible') return;
+    const { devices } = await readCloudState();
+    if (devices.length > 1 || looks % ALONE_LOOKS === 0) saveNow();
+  }, LOOK_EVERY_MS);
   saveNow();
 }

@@ -35,13 +35,16 @@ function newServer() {
     const statement = sqlite.prepare(text);
     return /^\s*SELECT/i.test(text) ? statement.all(...args) : (statement.run(...args), []);
   };
-  return createShopStore({
+  const store = createShopStore({
     sql: { exec },
     transaction(fn) {
       sqlite.exec('BEGIN');
       try { const out = fn(); sqlite.exec('COMMIT'); return out; } catch (e) { sqlite.exec('ROLLBACK'); throw e; }
     },
   });
+  store.rows = () => sqlite.prepare(`SELECT store, id, body FROM shop_rows WHERE body <> 'null'
+    AND gen = (SELECT json_extract(value, '$.gen') FROM shop_meta WHERE key = 'live')`).all();
+  return store;
 }
 
 let server = newServer();
@@ -65,6 +68,9 @@ cloud.setCloudClientForTesting({
   push: (b, a) => call('push', b, a),
   commit: (b, a) => call('commit', b, a),
   pull: (b, a) => call('pull', b, a),
+  join: (b, a) => call('join', b, a),
+  leave: (b, a) => call('leave', b, a),
+  dismiss: (b, a) => call('dismiss', b, a),
   remove: (a) => call('remove', {}, a),
 });
 const calm = () => { net.cut = () => false; net.loseAnswer = () => false; net.before = async () => {}; net.sent = []; };
@@ -72,12 +78,8 @@ const calm = () => { net.cut = () => false; net.loseAnswer = () => false; net.be
 /** The saved copy, as { store: { id: record } }. */
 function saved() {
   const out = {};
-  let after;
-  do {
-    const page = server.pull({ after });
-    for (const { store, id, record } of page.rows) (out[store] ||= {})[id] = record;
-    after = page.next;
-  } while (after);
+  // Straight from the table: looking must not register a device.
+  for (const { store, id, body } of server.rows()) (out[store] ||= {})[id] = JSON.parse(body);
   return out;
 }
 
@@ -222,48 +224,98 @@ await addProduct('جديد', 1);
 await cloud.saveNow();
 eq('a new product does not replace the copy either', JSON.stringify(saved()), kept);
 
-/* ---- 9 · loading the copy ---- */
+/* ---- 9 · opening the account's shop here ---- */
 
-const counts = await cloud.loadCopy({ account: 'owner' });
-eq('the whole shop is back', counts.sales, Object.keys(JSON.parse(kept).sales).length);
+await cloud.openSharedShop({ account: 'owner' });
+eq('the whole shop is back', (await db.listSales()).length, Object.keys(JSON.parse(kept).sales).length);
 eq('with its name', (await db.getSettings()).storeName, 'محل أحمد');
 ok('and saving goes on from here', (await state()).on && (await matches()));
 
 await db.put('products', { ...(await db.listProducts())[0], image: PICTURE });
 await cloud.saveNow();
-await cloud.loadCopy({ account: 'owner' });
-ok('loading keeps the pictures already on the device', (await db.listProducts())[0].image === PICTURE);
+await cloud.openSharedShop({ account: 'owner' });
+ok('pictures already on the device stay', (await db.listProducts())[0].image === PICTURE);
+const { readSafetySnapshot, _resetSafetySnapshotCache } = await import('../js/data-transfer.js');
+_resetSafetySnapshotCache();
+ok('and what was here is kept in the safety copy', Boolean(await readSafetySnapshot()));
 
 calm();
 const mine = JSON.stringify(await readAllStores());
 net.cut = (op) => op === 'pull';
-await cloud.loadCopy({ account: 'owner' }).then(() => ok('a cut download fails', false), () => ok('a cut download fails', true));
-eq('and changes nothing on the device', JSON.stringify(await readAllStores()), mine);
-
-/* ---- 10 · another device, and deleting the copy ---- */
-
+await cloud.openSharedShop({ account: 'owner' }).then(() => ok('a cut download fails', false), () => ok('a cut download fails', true));
+eq('changes nothing on the device', JSON.stringify(await readAllStores()), mine);
+eq('and is not tried again behind the owner', [(await state()).on, (await state()).stopped], [false, null]);
 calm();
-const other = server.begin({ device: 'another-device', replace: true });
-const { createSummary } = await import('../js/shop-summary.js');
-server.commit({ device: 'another-device', gen: other.gen, summary: createSummary().result() });
-await sell((await db.listProducts()).find((p) => db.stockOf(p) > 0));
+await cloud.openSharedShop({ account: 'owner' });
+
+/* ---- 10 · another device ---- */
+
+const V = 2;
+const OTHER = 'another-device';
+const inStock = async () => (await db.listProducts()).find((p) => db.stockOf(p) > 0);
+let there = server.join({ v: V, device: OTHER, name: 'x' });
+const target = await inStock();
+const { size, color, quantity } = target.variants[0];
+const tell = (...changes) => server.push({ v: V, device: OTHER, gen: there.gen, pushNo: (there.pushNo += 1), changes });
+tell({ store: 'products', id: target.id, patch: { variants: [{ key: `${size}|${color}`, by: -1 }] } });
+let heard = 0;
+cloud.onCloudNews(() => { heard += 1; });
 await cloud.saveNow();
-eq('the first device stops when another takes over', [(await state()).on, (await state()).stopped], [false, 'OTHER_DEVICE']);
-ok('and keeps its own sales', (await db.listSales()).length > 0);
-await cloud.startSaving({ account: 'owner' });
-eq('it cannot take the place back silently', (await state()).stopped, 'OTHER_DEVICE');
-await cloud.startSaving({ account: 'owner', replace: true });
-ok('only when the owner chooses to', await matches());
+eq('a piece sold there leaves the shelf here', (await db.get('products', target.id)).variants[0].quantity, quantity - 1);
+eq('and the screens are told', heard, 1);
+
+// A lost answer to the very first commit must not look like somebody else's copy.
+calm();
 await cloud.deleteCopy('owner');
 eq('the owner can delete the copy', server.status().exists, false);
 ok('without touching the shop', (await db.listSales()).length > 0);
+net.loseAnswer = (op) => op === 'commit';
+await cloud.startSaving({ account: 'owner' });
+calm();
+await cloud.saveNow();
+ok('a first copy whose last answer was lost is finished', (await state()).on && (await state()).phase === 'live' && (await matches()));
+
+// A file loaded on the other device replaces the shop; what was sold here meanwhile stays.
+there = server.join({ v: V, device: OTHER, name: 'x' });
+net.cut = () => true;
+const own = await sell(await inStock());
+calm();
+const { createSummary } = await import('../js/shop-summary.js');
+const fresh = server.begin({ v: V, device: OTHER, replace: true });
+const record = { ...(await db.get('products', target.id)), name: 'من ملف' };
+server.push({ v: V, device: OTHER, gen: fresh.gen, pushNo: (there.pushNo += 1), changes: [{ store: 'products', id: target.id, record }] });
+const sum = createSummary();
+sum.add('products', record);
+server.commit({ device: OTHER, gen: fresh.gen, summary: sum.result() });
+await cloud.saveNow();
+await cloud.saveNow();
+eq('the shop is the new one', (await db.get('products', target.id)).name, 'من ملف');
+eq('with only the sale the server never had', (await db.listSales()).map((x) => x.id), [own.id]);
+ok('and it reached the account', await matches());
+
+server.leave({ device: OTHER, other: JSON.parse(net.sent.find((x) => x.operation === 'push').text).device });
+await db.saveSettings({ storeName: 'اسم ثاني' });
+await cloud.saveNow();
+eq('a device taken off the shop stops, with the reason', [(await state()).on, (await state()).stopped], [false, 'DEVICE_REMOVED']);
+await cloud.startSaving({ account: 'owner' });
+eq('it cannot replace the shop silently', (await state()).stopped, 'COPY_EXISTS');
+await cloud.startSaving({ account: 'owner', replace: true });
+ok('only when the owner chooses to', await matches());
+await cloud.stopSaving();
+eq('switched off by the owner stays off', [(await state()).on, (await state()).stopped], [false, 'OWNER']);
+
+/* ---- receipts ---- */
+
+const day = '2026-12-22';
+const receipts = ['20261222-0004', '20261222-B0009', '20261221-0012', null].map((receiptNo) => ({ receiptNo }));
+eq('each device counts only its own numbers', [null, 'A', 'B', 'C'].map((l) => db.lastReceiptSeq(receipts, l, day)), [4, 4, 9, 0]);
 
 /* ---- 11 · request size ---- */
 
-const big = Array.from({ length: 450 }, (_, i) => ({ store: 'sales', id: String(i), record: { n: 'x'.repeat(i === 7 ? 500_000 : 1500) } }));
+const big = Array.from({ length: 1450 }, (_, i) => ({ store: 'sales', id: String(i), record: { n: 'x'.repeat(i === 7 ? 1_200_000 : 1500) } }));
 const parts = cloud.splitChanges(big);
-eq('splitting loses nothing', parts.flat().length, 450);
-ok('no request is too large, unless one record is', parts.every((p) => p.length === 1 || JSON.stringify(p).length < 410_000));
+eq('splitting loses nothing', parts.flat().length, 1450);
+ok('no request is too large, unless one record is', parts.every((p) => p.length === 1 || JSON.stringify(p).length < 1_100_000));
 
 console.log(`\ncloud-sync: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -744,3 +744,13 @@ html.fx-lite .vit__glow { animation: none; }
 .update-bar__x { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; color: #b8b8c0; }
 @keyframes upd-in { from { opacity: 0; transform: translateY(16px); } }
 @media (min-width: 900px) { .update-bar { bottom: 20px; } }
+
+/* --- one shop on several devices (js/cloud-ui.js) --------------------- */
+.shop-note { margin-bottom: 12px; }
+.shop-note .stock-line__txt b { white-space: normal; }
+.shop-choice { width: 100%; display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; margin-bottom: 10px; border-radius: 18px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.05); text-align: start; }
+.shop-choice b { font-size: 15px; }
+.shop-choice span { font-size: 12.5px; color: #b8b8c0; }
+.shop-device { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.shop-device div { display: flex; flex-direction: column; }
+.shop-device span { font-size: 12px; color: #b8b8c0; }

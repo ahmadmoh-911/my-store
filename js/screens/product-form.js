@@ -16,6 +16,7 @@ import {
   listProducts, saveProduct, getSettings, saveSettings, deleteProduct, stockOf,
 } from '../db.js';
 import { pageHead, openModal, confirmDialog, celebrate, promptDialog, toast, pinDialog } from '../components.js';
+import { rebaseRecord } from '../shop-merge.js';
 import { scanBarcode } from '../scanner.js';
 import { navigate, setLeaveGuard } from '../router.js';
 
@@ -891,7 +892,11 @@ function buildForm(d, settings, editingId, products = []) {
     };
 
     try {
-      await saveProduct(rec);
+      // Another device may have sold or edited this product while the form was
+      // open: only what was changed in the form is applied, on top of that.
+      const opened = products.find((p) => p.id === editingId);
+      const current = opened && (await listProducts()).find((p) => p.id === d.id);
+      await saveProduct(current ? rebaseRecord('products', { base: opened, local: { ...opened, ...rec }, server: current }).record : rec);
     } catch (err) {
       console.error('[product] save failed', err);
       toast(`ما انحفظ المنتج: ${err?.message || err}`, 'err', 5000);

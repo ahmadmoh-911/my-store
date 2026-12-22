@@ -36,7 +36,7 @@ import { licenceErrorMessage } from './activate.js';
 import { isInterim } from '../build-config.js';
 import { activationStatus, ACTIVATION_TTL_DAYS } from '../interim-activation.js';
 import { runFileExport, runFileImport, backupReminderText } from '../data-transfer-ui.js';
-import { cloudSettingsBody } from '../cloud-ui.js';
+import { cloudSettingsBody, everyDeviceLine } from '../cloud-ui.js';
 
 export function render() {
   const root = el('div.screen', { id: 'screen-settings' });
@@ -770,7 +770,8 @@ async function boot(host) {
         message:
           `النسخة المؤرخة ${created} تحتوي على ${summary.products} منتج · ${summary.sales} فاتورة بيع · ` +
           `${summary.suppliers} مورد · ${summary.supplierInvoices} فاتورة شراء. ` +
-          'سيُستبدل المحتوى الحالي بالكامل ولا يمكن التراجع.',
+          'سيُستبدل المحتوى الحالي بالكامل ولا يمكن التراجع.' +
+          (await everyDeviceLine()),
         confirmLabel: 'استعادة',
       });
       if (!yes) return;
