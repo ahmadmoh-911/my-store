@@ -50,7 +50,7 @@
  */
 
 import {
-  openDB, DB_NAME, DB_VERSION, STORES,
+  openDB, DB_NAME, DB_VERSION, STORES, CLOUD_SYNC_STORE, shopStoreNames, markShopReplaced,
   inventoryValue, stockOf,
 } from './db.js';
 import { dayKeyOf } from './utils.js';
@@ -276,7 +276,7 @@ export async function enumerateStoreNames() {
   if (FORBIDDEN_DATABASES.includes(db.name)) {
     throw new Error('قاعدة بيانات خاطئة');
   }
-  return Array.from(db.objectStoreNames);
+  return shopStoreNames(db);
 }
 
 function readAll(db, name) {
@@ -423,7 +423,7 @@ function canonicalPayload(p) {
  */
 export async function buildBackupFile(opts = {}) {
   const db = await openDB();
-  const names = Array.from(db.objectStoreNames);
+  const names = shopStoreNames(db);
 
   /** @type {Record<string, any[]>} */
   const stores = {};
@@ -594,7 +594,7 @@ export function planRestore(file, version, target) {
  * ------------------------------------------------------------------ */
 
 function atomicReplace(db, plan) {
-  const names = Array.from(db.objectStoreNames);
+  const names = shopStoreNames(db);
 
   // A store the file names that this build does not have means the file came
   // from a build with tables we know nothing about. Refusing is the only safe
@@ -607,7 +607,7 @@ function atomicReplace(db, plan) {
   return new Promise((resolve, reject) => {
     let tx;
     try {
-      tx = db.transaction(names, 'readwrite');
+      tx = db.transaction([...names, CLOUD_SYNC_STORE], 'readwrite');
     } catch (e) {
       reject(e);
       return;
@@ -639,6 +639,9 @@ function atomicReplace(db, plan) {
         const os = tx.objectStore(name);
         for (const record of list) os.put(record);
       }
+      // This writes past js/db.js, so it says so itself: the saved copy on the
+      // owner's account has to be rebuilt from what was just loaded.
+      markShopReplaced(tx);
     } catch (e) {
       try { tx.abort(); } catch { /* already dead */ }
       fail(e);
@@ -654,7 +657,7 @@ function atomicReplace(db, plan) {
 export async function readAllStores() {
   const db = await openDB();
   const out = {};
-  for (const name of Array.from(db.objectStoreNames)) out[name] = await readAll(db, name);
+  for (const name of shopStoreNames(db)) out[name] = await readAll(db, name);
   return out;
 }
 
@@ -873,7 +876,7 @@ export function isBackupDue(now = new Date()) {
 export async function importBackupFile(file, version) {
   const db = await openDB();
 
-  const target = Array.from(db.objectStoreNames);
+  const target = shopStoreNames(db);
   const plan = planRestore(file, version, target);
 
   // 1 — capture what the device holds right now, before anything is touched.

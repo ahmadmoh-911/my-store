@@ -2,7 +2,7 @@
   "name": "storehub-license-server",
   "version": "1.0.0",
   "private": true,
-  "description": "Licence metadata backend for Store Hub. Stores licence and identity metadata only — never store contents.",
+  "description": "Licence metadata backend for Store Hub. Stores licence and identity metadata only. Shop contents live in per-shop objects on Cloudflare (docs/CLOUD_SAVE.md).",
   "type": "module",
   "engines": {
     "node": ">=22.5.0"

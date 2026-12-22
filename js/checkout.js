@@ -25,10 +25,11 @@ import { ltr,
   el, fromHTML, clear, moneyHTML, curSymbol, num, fmtDate, dayKeyOf, downloadText,
 } from './utils.js';
 import { printPage, shareText } from './native.js';
-import { createSale, listProducts, listSales, getSettings, variantStock, getStockBatches } from './db.js';
+import { createSale, listProducts, listSales, getSettings, variantStock, getStockBatches, lastReceiptSeq } from './db.js';
 import { saleTotals } from './money.js';
 import { planItems } from './lot-pricing.js';
 import { openModal, confirmDialog, celebrate, toast } from './components.js';
+import { cloudStatus } from './cloud-sync.js';
 import { needsLotPicker, openLotPicker } from './lot-picker.js';
 import {
   cart, discount, getPaymentMethod, setPaymentMethod,
@@ -201,9 +202,10 @@ export async function confirmAndCompleteSale() {
     // «إضافة مبلغ للبيع» صار إدخالًا مدمجًا في لوحة السلة (cart-bar.js) —
     // لا نافذة مستقلة هنا. القيمة المحفوظة من اللوحة هي المستخدمة، ونفس
     // الحساب والتقريب في money.js دون تغيير.
+    const cloud = await cloudStatus();
     const yes = await confirmDialog({
       title: 'تأكيد البيع',
-      message: confirmBody(quoted, cur),
+      message: confirmBody(quoted, cur, lastPieces(byId, cloud)),
       confirmLabel: 'تأكيد البيع',
       cancelLabel: 'رجوع',
     });
@@ -225,7 +227,8 @@ export async function confirmAndCompleteSale() {
       discountValue: discount.value || 0,
       priceIncrease: priceIncrease.value || 0,
       paymentMethod: getPaymentMethod(),
-      receiptSeq: await seqForToday(),
+      receiptSeq: lastReceiptSeq(await listSales(), cloud.letter, dayKeyOf(new Date())),
+      receiptLetter: cloud.letter,
     });
 
     setLastSale(sale);
@@ -263,7 +266,7 @@ export async function confirmAndCompleteSale() {
 }
 
 /** What the owner checks before the sale is written: money, then how it is paid. */
-function confirmBody(quoted, cur) {
+function confirmBody(quoted, cur, last) {
   const row = (label, html, cls = '') => el(`div.sale-ask__row${cls}`, {}, el('span', { text: label }), el('b', { html }));
   const pays = el('div.seg.sale-ask__pay', { role: 'group', 'aria-label': 'طريقة الدفع' });
   const paintPays = () => {
@@ -287,18 +290,29 @@ function confirmBody(quoted, cur) {
     extra > 0 ? row('إضافة', `+${moneyHTML(extra, cur)}`) : null,
     row('المطلوب من الزبون', moneyHTML(quoted.total, cur), '.sale-ask__row--total'),
     quoted.total > 0 ? null : el('p.inv-warn', { text: 'الإجمالي صفر. تأكد من الأسعار والخصم قبل ما تكمّل.' }),
+    last.length ? el('p.inv-warn', { text: `النت مقطوع، وهاي آخر قطعة من ${last.join(' و')}. تأكد إنها ما انباعت من جهاز ثاني.` }) : null,
     el('span.sale-ask__label', { text: 'كيف دفع الزبون؟' }),
     pays);
 }
 
-/** Receipt numbers are sequential within the current day. */
-async function seqForToday() {
-  const all = await listSales();
-  // Both sides use the local day: the stored timestamp is UTC, so comparing it
-  // against a UTC "today" would restart the numbering every evening and hand out
-  // a number the shop has already used today.
-  const day = dayKeyOf(new Date());
-  return all.filter((s) => dayKeyOf(s.timestamp) === day).length;
+/**
+ * Without internet, two devices can each sell the same last piece and neither
+ * can know. Names what this sale empties, so the owner can look at the shelf.
+ */
+function lastPieces(byId, { devices, on, error }) {
+  if (!on || devices.length < 2 || (navigator.onLine && error !== 'OFFLINE')) return [];
+  const taken = new Map();
+  for (const l of cart) {
+    const key = JSON.stringify([l.productId, l.size || '', l.color || '']);
+    taken.set(key, (taken.get(key) || 0) + l.qty);
+  }
+  const names = [];
+  for (const [key, qty] of taken) {
+    const [id, size, color] = JSON.parse(key);
+    const p = byId.get(id);
+    if (variantStock(p, size, color) <= qty) names.push(`«${[p.name, size, color].filter(Boolean).join(' ')}»`);
+  }
+  return names;
 }
 
 /* ------------------------------------------------------------------ *

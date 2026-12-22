@@ -97,6 +97,7 @@ function classify(method, url) {
   if (method === 'POST' && url.includes('/upload/drive/v3/files')) return 'upload';
   if (method === 'POST' && url.endsWith('/files')) return 'create-folder';
   if (method === 'DELETE') return 'delete';
+  if (method === 'PATCH') return 'trash';
   if (method === 'GET' && url.includes('alt=media')) return 'download';
   if (method === 'GET' && url.includes('?fields=')) return 'metadata';
   if (method === 'GET' && url.includes('?q=')) {
@@ -182,7 +183,7 @@ class FakeDrive {
 
   /** Every file id currently visible, in insertion order. */
   liveFileIds() {
-    return [...this.files.keys()];
+    return [...this.files.values()].filter((f) => !f.trashed).map((f) => f.id);
   }
 
   fetch = async (url, init = {}) => {
@@ -196,6 +197,13 @@ class FakeDrive {
     }
 
     switch (kind) {
+      case 'trash': {
+        const file = this.files.get(decodeURIComponent(String(url).split('/files/')[1]));
+        if (!file) return respond(404, { error: { message: 'not found' } });
+        Object.assign(file, JSON.parse(init.body));
+        return respond(200, { id: file.id });
+      }
+
       case 'find-folder': {
         // The real Drive honours every term of `q`. Honouring only the name here
         // would make this fake more permissive than the API, and a test built on
@@ -558,6 +566,7 @@ section('2b · another device\'s backup is never replaced by default');
 
   const result = await drive.publishLatestBackup({ ...args, replaceOthers: true });
   eq('an explicit choice replaces it', d.liveFileIds(), [result.fileId]);
+  eq('and the other copy is in the trash, not gone', d.files.get(theirs)?.trashed, true);
 }
 
 section('3 · the folder is the app\'s own, and is recreated if deleted');

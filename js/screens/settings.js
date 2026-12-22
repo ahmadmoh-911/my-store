@@ -36,6 +36,7 @@ import { licenceErrorMessage } from './activate.js';
 import { isInterim } from '../build-config.js';
 import { activationStatus, ACTIVATION_TTL_DAYS } from '../interim-activation.js';
 import { runFileExport, runFileImport, backupReminderText } from '../data-transfer-ui.js';
+import { cloudSettingsBody, everyDeviceLine } from '../cloud-ui.js';
 
 export function render() {
   const root = el('div.screen', { id: 'screen-settings' });
@@ -225,6 +226,9 @@ async function boot(host) {
     ])
   );
 
+  /* --- 3a · saving to the owner's account (js/cloud-ui.js) -------------- */
+  if (!isInterim()) host.appendChild(group('cloud', 'حفظ المحل على حسابك', 'save', [cloudSettingsBody()]));
+
   /* --- 3b · Google Drive backup ----------------------------------------
    *
    * A new group beside the file-based one rather than a new screen, because
@@ -233,9 +237,8 @@ async function boot(host) {
    * how do I get my data back — lives in the same list as the export button they
    * already know.
    *
-   * Note the language throughout: "backup", never "sync". Nothing here merges or
-   * pushes, and the copy says so, because a shop owner who thinks their data is
-   * synchronised will make decisions that an offline-first app cannot honour.
+   * Note the language throughout: "backup", never "sync". This group is a file
+   * made once a day; saving as you sell is the group above.
    */
 
   // Declared before the group is built: these two nodes are handed to `el()` as
@@ -708,13 +711,23 @@ async function boot(host) {
         result = await performBackup({ db: dbApi, accessToken, knownFileId });
       } catch (err) {
         if (err?.code !== 'OTHER_DEVICE_BACKUP') throw err;
+        // Both sides in numbers: which copy is the real shop is something the
+        // owner can see, not something to work out from the word "replace".
+        const [here, there] = await Promise.all([
+          exportAll(),
+          fetchPreparedBackup({ accessToken }).then((f) => (f.ok ? describeBackup(f.prepared) : null)).catch(() => null),
+        ]);
         const yes = await confirmDialog({
-          title: 'في نسخة من جهاز ثاني',
+          title: 'أي نسخة بدك تخلّي على درايف؟',
           message:
-            `على Google Drive نسخة من جهاز ثاني${err.detail ? ` بتاريخ ${whenText(err.detail)}` : ''}. ` +
-            'إذا كمّلت بتنحذف، وبتنحفظ بيانات هاد الجهاز مكانها. ' +
-            'إذا هاد جهاز جديد، الغِ واضغط «استعادة من Google Drive».',
-          confirmLabel: 'استبدال النسخة',
+            `على درايف نسخة من جهاز ثاني${there ? `: ${there.products} منتج و${there.sales} فاتورة` : ''}` +
+            `${err.detail ? ` (${whenText(err.detail)})` : ''}.\n` +
+            `على هاد الجهاز: ${here.products.length} منتج و${here.sales.length} فاتورة.\n\n` +
+            'درايف بيحفظ نسخة وحدة بس. إذا حفظت هاد الجهاز، النسخة الثانية بتروح على سلة المهملات بدرايف وبتضل فيها 30 يوم.\n' +
+            'إذا محلك الصح على الجهاز الثاني، خلّي نسخته.',
+          confirmLabel: 'احفظ هاد الجهاز',
+          cancelLabel: 'خلّي نسخة الجهاز الثاني',
+          danger: true,
         });
         if (!yes) return;
         result = await performBackup({ db: dbApi, accessToken, knownFileId, replaceOthers: true });
@@ -757,7 +770,8 @@ async function boot(host) {
         message:
           `النسخة المؤرخة ${created} تحتوي على ${summary.products} منتج · ${summary.sales} فاتورة بيع · ` +
           `${summary.suppliers} مورد · ${summary.supplierInvoices} فاتورة شراء. ` +
-          'سيُستبدل المحتوى الحالي بالكامل ولا يمكن التراجع.',
+          'سيُستبدل المحتوى الحالي بالكامل ولا يمكن التراجع.' +
+          (await everyDeviceLine()),
         confirmLabel: 'استعادة',
       });
       if (!yes) return;

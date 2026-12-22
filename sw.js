@@ -68,7 +68,7 @@
 // v36 — New test suites added (restock, no-size-products, pdf-export) with mutation proofs; all 2288 tests pass.
 // v41 — Ember theme stage 1: css/ember.css and the Alexandria display face
 //       join PRECACHE, so BUILD moves with it.
-const BUILD = 'v53';
+const BUILD = 'v55';
 const CACHE_PREFIX = 'saher-shell-';
 const CACHE = `${CACHE_PREFIX}${BUILD}`;
 
@@ -147,6 +147,14 @@ const PRECACHE = [
   './js/drive-auth-client.js',
   './js/screens/product-view.js',
   './js/api-config.js',
+
+  // Saving the shop to the owner's account.
+  './js/cloud-ui.js',
+  './js/cloud-sync.js',
+  './js/cloud-client.js',
+  './js/cloud-outbox.js',
+  './js/shop-summary.js',
+  './js/shop-merge.js',
 
   // Interim build: the build-mode flag, the date-code gate, and the full
   // backup/restore file format. These MUST be precached — the interim APK boots

@@ -70,6 +70,8 @@ function trapFocus(container) {
 
 const overlayStack = [];
 
+export const hasOpenOverlay = () => overlayStack.length > 0;
+
 /**
  * Closes the most recently opened modal or sheet.
  * @returns {boolean} true if something was actually closed.

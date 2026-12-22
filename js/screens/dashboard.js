@@ -18,6 +18,7 @@ import { openInvoiceSheet } from '../invoice-sheet.js';
 import { openRestockPicker } from '../restock.js';
 import { navigate } from '../router.js';
 import { isInterim } from '../build-config.js';
+import { paintShopNotes } from '../cloud-ui.js';
 
 /**
  * The day the numbers describe. Defaults to today, and the arrows walk it
@@ -41,11 +42,14 @@ export function render() {
   root.appendChild(el('div', { id: 'dash-backup-nag' }));
   root.appendChild(el('section', { id: 'dash-hero', class: 'tape-card skeleton', style: 'height:230px' }));
   root.appendChild(el('div', { id: 'dash-quick', class: 'dash-quick' }));
+  const notes = el('div', { id: 'dash-shop-notes' });
+  root.appendChild(notes);
   root.appendChild(el('div', { id: 'dash-stock' }));
   root.appendChild(el('div.card', { id: 'dash-invoices' }));
 
   boot(root);
   paintBackupNag(root);
+  if (!isInterim()) paintShopNotes(notes);
   return root;
 }
 
@@ -65,6 +69,9 @@ async function paintBackupNag(root) {
     ]);
     const ent = await getEntitlement();
     if (!ent || !ent.canSell) return;
+    // Saved to the owner's account: no longer on this device only.
+    const { cloudStatus } = await import('../cloud-sync.js');
+    if ((await cloudStatus()).on) return;
     const drive = await getDriveStatus();
     if (!drive || drive.connected || drive.configured === false || drive.unknown) return;
     const host = root.querySelector('#dash-backup-nag');

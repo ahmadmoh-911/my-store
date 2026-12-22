@@ -16,17 +16,27 @@
     "run_worker_first": ["/api/*", "/.well-known/*"]
   },
 
-  // All data lives in one SQLite-backed Durable Object (free plan compatible).
+  // Accounts and licences live in one SQLite-backed Durable Object (STORE).
+  // Each shop's own data lives in its own object (SHOPS). Both fit the free plan.
   "durable_objects": {
-    "bindings": [{ "name": "STORE", "class_name": "StoreHub" }]
+    "bindings": [
+      { "name": "STORE", "class_name": "StoreHub" },
+      { "name": "SHOPS", "class_name": "ShopData" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["StoreHub"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["StoreHub"] },
+    { "tag": "v2", "new_sqlite_classes": ["ShopData"] }
+  ],
 
   // Non-secret settings. Secrets (STOREHUB_PEPPER, GOOGLE_CLIENT_SECRET, …)
   // are set in the dashboard or with `wrangler secret put`, never here.
   "vars": {
     "NODE_ENV": "production",
     "STOREHUB_TRUST_PROXY": "true",
+    // Off switch for saving shop data to accounts: anything but "on" stops new
+    // uploads. Shops keep working, and can still load or delete their copy.
+    "STOREHUB_CLOUD_SAVE": "on",
     "STOREHUB_PUBLIC_URL": "https://my-store.ahmadmoh911.workers.dev"
   },
 
