@@ -10,6 +10,9 @@ This document describes Phase 6 of Store Hub: a customer-owned Google Drive back
 |----------|----------|
 | **Backup, not sync** | No background process, no continuous reconciliation. A snapshot runs at most once per week on app launch, only when every gate allows it. |
 | **One latest file** | Exactly one file `storehub-backup.json` in the folder `Store Hub Backups`. Each successful backup replaces the previous one *after* the new file is verified. |
+| **Another device's file** | A device only replaces the file it last wrote or restored. If the folder holds a different one, the automatic run stops with `OTHER_DEVICE_BACKUP`, and Settings asks before replacing it. |
+| **Empty shop** | A shop with no records is never uploaded. |
+| **Restore and pictures** | A backup has no images. Restoring keeps the product pictures and logo already on the device, matched by product id. |
 | **Complete logical snapshot** | Every IndexedDB store (`products, sales, purchases, suppliers, supplierInvoices, supplierPayments, settings`) is exported, wrapped in a versioned envelope, and uploaded. Not a raw database binary. |
 | **Images excluded** | `products[].image`, `settings.logo`, and **any** data URL (`data:image|audio|video/...`) at any depth under any key are stripped. A future `photoDataUrl` field needs no code change. |
 | **Backend never sees business data** | The backup JSON is uploaded from the device straight to `googleapis.com`. The Store Hub backend only holds the sealed Drive refresh token; it never handles the payload. |
@@ -330,4 +333,4 @@ git push origin main
 ---
 
 **Commit hash**: (to be filled after push)  
-**Push result**: (to be filled after push)
+**Push result**: (to be filled after push)

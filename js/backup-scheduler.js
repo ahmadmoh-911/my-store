@@ -32,7 +32,7 @@
  * of waiting another seven days after a failure it already knows about.
  */
 
-import { createBackup, prepareRestore, serialiseBackup, backupByteLength, BACKUP_VERSION } from './backup.js';
+import { createBackup, isEmptyBackup, prepareRestore, serialiseBackup, backupByteLength, BACKUP_VERSION } from './backup.js';
 import { ensureBackupFolder, publishLatestBackup, fetchLatestBackup } from './drive-client.js';
 import { saveBackupRecord } from './identity-store.js';
 
@@ -60,6 +60,8 @@ export const SKIP = Object.freeze({
   DRIVE_NOT_CONNECTED: 'drive_not_connected',
   /** Less than a week since the last successful backup. */
   NOT_DUE: 'not_due',
+  /** Nothing in the shop yet, so there is nothing worth uploading. */
+  EMPTY_SHOP: 'empty_shop',
   /** A run is already in flight in this tab. */
   ALREADY_RUNNING: 'already_running',
 });
@@ -165,6 +167,8 @@ export function planBackup(input) {
  *   appVersion?: string,
  *   fetchImpl?: Function,
  *   folderName?: string,
+ *   knownFileId?: string|null,
+ *   replaceOthers?: boolean,
  *   now?: () => number,
  * }} deps
  * @returns {Promise<{fileId: string, folderId: string, bytes: number, counts: object, createdAt: string}>}
@@ -177,6 +181,8 @@ export async function performBackup(deps) {
     appVersion = 'unknown',
     fetchImpl,
     folderName,
+    knownFileId = null,
+    replaceOthers = false,
     now = () => Date.now(),
   } = deps;
 
@@ -186,6 +192,14 @@ export async function performBackup(deps) {
   //     modify local data, which is why a failure at any later step cannot have
   //     damaged it.
   const envelope = await createBackup(db, { appVersion, createdAt });
+
+  // An empty shop is never worth a file, and on a new device it would take the
+  // place of a full one.
+  if (isEmptyBackup(envelope)) {
+    const err = new Error('المحل على هاد الجهاز فاضي، ما في بيانات ننسخها.');
+    err.code = 'EMPTY_SHOP';
+    throw err;
+  }
 
   // 2 · Validate what we are about to send. A backup that cannot be read back is
   //     worse than no backup, because it displaces a good one — so this runs
@@ -207,6 +221,8 @@ export async function performBackup(deps) {
     fetchImpl,
     folderName,
     folderId: folder.id,
+    knownFileId,
+    replaceOthers,
     body,
   });
 
@@ -307,7 +323,10 @@ export async function maybeRunBackup(deps) {
 
   try {
     const accessToken = await getAccessToken();
-    const result = await performBackup({ db, accessToken, appVersion, fetchImpl, folderName, now });
+    const result = await performBackup({
+      db, accessToken, appVersion, fetchImpl, folderName, now,
+      knownFileId: record?.fileId ?? null,
+    });
 
     await saveRecord({
       status: BACKUP_STATUS.OK,
@@ -325,6 +344,10 @@ export async function maybeRunBackup(deps) {
 
     return { ok: true, reason: 'completed', result };
   } catch (err) {
+    if (err?.code === 'EMPTY_SHOP') {
+      await saveRecord({ status: record?.lastSuccessAt ? BACKUP_STATUS.OK : BACKUP_STATUS.NEVER });
+      return { ok: false, reason: SKIP.EMPTY_SHOP, skipped: true };
+    }
     // Local data is untouched and the previous Drive backup is still there, so
     // this is a record and nothing more. `lastSuccessAt` is left alone on
     // purpose: the week is still up, and the next eligible launch will retry.

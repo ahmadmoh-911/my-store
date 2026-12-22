@@ -278,6 +278,15 @@ export async function createBackup(db, meta = {}) {
   return buildBackupEnvelope(await db.exportAll(), meta);
 }
 
+/**
+ * True when a backup holds no shop records at all.
+ * @param {object} envelope
+ * @returns {boolean}
+ */
+export function isEmptyBackup(envelope) {
+  return BACKUP_SECTIONS.every((section) => !envelope?.data?.[section]?.length);
+}
+
 /** Serialises an envelope for upload. */
 export function serialiseBackup(envelope) {
   return JSON.stringify(envelope);
@@ -541,6 +550,27 @@ export function backupByteLength(envelope) {
  * ------------------------------------------------------------------ */
 
 /**
+ * Puts this device's own pictures back onto the records being restored.
+ *
+ * A backup never carries images, so replacing a product with its backed-up copy
+ * would strip a picture that is sitting on this very device. Matched by product
+ * id; nothing is added for a product the device does not already have.
+ *
+ * @param {object} incoming  the `legacy` shape `importAll` accepts
+ * @param {object} current   this device's `exportAll()` snapshot
+ * @returns {object}
+ */
+export function keepLocalImages(incoming, current) {
+  const images = new Map((current?.products || []).filter((p) => p.image).map((p) => [p.id, p.image]));
+  const logo = current?.settings?.logo;
+  return {
+    ...incoming,
+    products: (incoming.products || []).map((p) => (images.has(p.id) ? { ...p, image: images.get(p.id) } : p)),
+    settings: logo ? { ...incoming.settings, logo } : incoming.settings,
+  };
+}
+
+/**
  * Replaces the shop's data with a prepared backup.
  *
  * Two safety properties, in this order:
@@ -577,9 +607,10 @@ export async function applyRestore(db, prepared, meta = {}) {
 
   // Taken first, and it is the *current* shop — captured before a single record
   // is overwritten.
-  const safetySnapshot = await createBackup(db, meta);
+  const current = await db.exportAll();
+  const safetySnapshot = buildBackupEnvelope(current, meta);
 
-  await db.importAll(prepared.legacy);
+  await db.importAll(keepLocalImages(prepared.legacy, current));
 
   return {
     restored: prepared.envelope,

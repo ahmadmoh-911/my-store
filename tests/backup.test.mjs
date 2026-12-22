@@ -550,7 +550,7 @@ const BAD_CASES = [
 section('5 · restore replaces the shop, and only with a validated backup');
 
 {
-  const before = await shopFingerprint();
+  const shopBefore = await db.exportAll();
   const prepared = backup.prepareRestore(envelope);
   ok('the good backup validates', prepared.ok === true);
 
@@ -566,14 +566,12 @@ section('5 · restore replaces the shop, and only with a validated backup');
   eq('the supplier came back', after.suppliers.length, 1);
   eq('the store name came back', after.settings.storeName, 'محل ساهر');
 
-  // …and the images did not, because the file never had them.
-  //
-  // `getSettings()` merges the defaults, and the default for `logo` is an empty
-  // string — so the assertion is that it is *empty*, not that the key is gone.
-  // A shop that had uploaded a logo is left with none, which is the whole point
-  // of excluding media: the field exists, it just holds nothing.
-  eq('a restored product has no image', 'image' in after.products[0], false);
-  eq('restored settings carry no logo', after.settings.logo, '');
+  // The file never had images, so the ones already on this device are kept.
+  const pictures = (shop) => shop.products.map((p) => [p.id, p.image || '']).sort();
+  eq('the pictures on this device are kept', pictures(after), pictures(shopBefore));
+  ok('and there was at least one to keep', shopBefore.products.some((p) => p.image));
+  eq('the logo on this device is kept', after.settings.logo, shopBefore.settings.logo);
+  ok('the file itself still has no media', !JSON.stringify(prepared.legacy).includes('data:image'));
 
   const summary = backup.describeBackup(prepared);
   eq('the description matches the counts', summary.products, 2);
@@ -827,6 +825,26 @@ section('7 · a failed backup is recorded and retried, never fatal');
   });
   ok('and is due again exactly a week later', due.shouldRun === true,
     `a stale failure did not block the retry: reason=${due.reason}`);
+}
+
+{
+  // A new device: signed in, Drive connected, nothing in the shop yet.
+  const calls = [];
+  const saved = [];
+  const outcome = await scheduler.maybeRunBackup({
+    db: { exportAll: async () => ({ settings: { storeName: 'محل جديد' } }) },
+    record: null,
+    online: true,
+    authenticated: true,
+    entitled: true,
+    driveConnected: true,
+    getAccessToken: async () => 'ya29.t',
+    fetchImpl: async (url) => { calls.push(url); throw new Error('no call expected'); },
+    saveRecord: async (patch) => { saved.push(patch); return patch; },
+  });
+  eq('an empty shop is skipped', [outcome.skipped, outcome.reason], [true, scheduler.SKIP.EMPTY_SHOP]);
+  eq('Drive is never touched', calls.length, 0);
+  eq('and it is not shown as a failure', saved.at(-1).status, scheduler.BACKUP_STATUS.NEVER);
 }
 
 section('8 · a successful backup records only what it must');
