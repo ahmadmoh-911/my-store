@@ -1,7 +1,7 @@
 /**
  * Store Hub on Cloudflare Workers.
  *
- * Two pieces:
+ * Three pieces:
  *
  *  1. The Worker below. Static files (the shop, /admin, /download, /privacy,
  *     /terms) are served by Workers Static Assets straight from the edge and
@@ -15,6 +15,10 @@
  * One object, by name, so every request sees the same database and the same
  * in-memory rate limiter. A shop's traffic is a handful of requests a minute;
  * one object handles about a thousand a second.
+ *
+ *  3. `ShopData`, one object per account, holding that shop's own data
+ *     (server/src/shop-store.js). No Node server inside, so it can sleep
+ *     between requests. The Worker is the only way in: /api/shop/*.
  */
 
 import { DurableObject } from 'cloudflare:workers';
@@ -29,6 +33,8 @@ import { createDriveRepository } from '../server/src/drive-repository.js';
 import { ALL_SCHEMAS } from '../server/src/sqlite-schema.js';
 import { createDurableDb, createDurablePgClient, createDurablePkceStore, applySchemas } from '../server/src/do-sqlite.js';
 import { createDurableDataPorter } from '../server/src/data-porter.js';
+import { createShopStore, runShopOperation } from '../server/src/shop-store.js';
+import { handleShopRequest } from '../server/src/shop-routes.js';
 
 /** Expired sessions are swept on this interval (the Node server did it hourly). */
 const SWEEP_MS = 60 * 60 * 1000;
@@ -121,6 +127,23 @@ export class StoreHub extends DurableObject {
     return handleAsNodeRequest(this.port, request);
   }
 
+  /**
+   * Who a session belongs to, for /api/shop/*. Called by the Worker only.
+   * @returns {Promise<{googleSub: string, licensed: boolean}|null>}
+   */
+  async identify(token) {
+    await this.boot();
+    const me = this.app.authService.getMe(token);
+    if (!me) return null;
+    const { googleSub } = me.account;
+    const row = this.ctx.storage.sql.exec(
+      `SELECT 1 FROM licenses WHERE linked_account_id = ? AND status = 'active'
+         AND (expires_at IS NULL OR expires_at > ?) LIMIT 1`,
+      googleSub, Date.now(),
+    ).toArray()[0];
+    return { googleSub, licensed: Boolean(row) };
+  }
+
   async alarm() {
     try {
       await this.boot();
@@ -129,6 +152,22 @@ export class StoreHub extends DurableObject {
     } finally {
       await this.ctx.storage.setAlarm(Date.now() + SWEEP_MS);
     }
+  }
+}
+
+/** One shop's saved data. Its name is the owner's Google account id. */
+export class ShopData extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.store = createShopStore({
+      sql: ctx.storage.sql,
+      transaction: (fn) => ctx.storage.transactionSync(fn),
+      size: () => ctx.storage.sql.databaseSize,
+    });
+  }
+
+  async run(operation, text) {
+    return runShopOperation(this.store, operation, text);
   }
 }
 
@@ -144,6 +183,19 @@ export default {
     }
     if (!url.pathname.startsWith('/api/')) {
       return env.ASSETS.fetch(request);
+    }
+
+    if (url.pathname.startsWith('/api/shop/')) {
+      try {
+        return await handleShopRequest(request, {
+          enabled: env.STOREHUB_CLOUD_SAVE === 'on',
+          identify: (token) => env.STORE.get(env.STORE.idFromName('storehub')).identify(token),
+          run: (googleSub, operation, text) => env.SHOPS.get(env.SHOPS.idFromName(googleSub)).run(operation, text),
+        });
+      } catch (err) {
+        console.error('shop request failed', err && err.message);
+        return Response.json({ ok: false, error: { code: 'SERVER_ERROR' } }, { status: 500 });
+      }
     }
 
     // The backend rate-limits by client address. Behind Cloudflare that is
