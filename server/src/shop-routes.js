@@ -7,20 +7,23 @@
  * caller sends can name another shop.
  */
 
-/** A push is at most about 400 KB (js/cloud-sync.js); one large record may exceed that. */
-export const MAX_SHOP_BODY_BYTES = 1_500_000;
+/** A push is at most about 1 MB (js/cloud-outbox.js); one large record may exceed that. */
+export const MAX_SHOP_BODY_BYTES = 2_500_000;
 
 const ROUTES = {
   'GET /api/shop/status': 'status',
   'POST /api/shop/begin': 'begin',
   'POST /api/shop/push': 'push',
   'POST /api/shop/commit': 'commit',
+  'POST /api/shop/join': 'join',
   'POST /api/shop/pull': 'pull',
+  'POST /api/shop/dismiss': 'dismiss',
+  'POST /api/shop/leave': 'leave',
   'POST /api/shop/remove': 'remove',
 };
 
 /** Writing needs an active licence. Reading or deleting your own data does not. */
-const NEEDS_LICENCE = new Set(['begin', 'push', 'commit']);
+const NEEDS_LICENCE = new Set(['begin', 'push', 'commit', 'join']);
 
 function answer(status, body) {
   return Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
@@ -38,14 +41,22 @@ export function sessionTokenFrom(cookieHeader) {
  * @param {boolean} deps.enabled  the off switch (STOREHUB_CLOUD_SAVE)
  * @param {(token: string) => Promise<{googleSub: string, licensed: boolean}|null>} deps.identify
  * @param {(googleSub: string, operation: string, text: string) => Promise<{status: number, body: object}>} deps.run
+ * @param {(googleSub: string, request: Request) => Promise<Response>} [deps.listen]
+ *   opens the WebSocket that tells a device when another one changed something
  * @returns {Promise<Response>}
  */
-export async function handleShopRequest(request, { enabled, identify, run }) {
+export async function handleShopRequest(request, { enabled, identify, run, listen }) {
   const url = new URL(request.url);
   const operation = ROUTES[`${request.method} ${url.pathname}`];
-  if (!operation) return refuse(404, 'INVALID_REQUEST');
+  const listening = listen && request.method === 'GET' && url.pathname === '/api/shop/live';
+  if (!operation && !listening) return refuse(404, 'INVALID_REQUEST');
 
   let text = '';
+  if (listening) {
+    // Browsers send Origin on every WebSocket, and cookies go with it.
+    if (request.headers.get('origin') !== url.origin) return refuse(403, 'INVALID_REQUEST');
+    if (request.headers.get('upgrade') !== 'websocket') return refuse(426, 'INVALID_REQUEST');
+  }
   if (request.method === 'POST') {
     // The session cookie is SameSite=None, so another site could make a browser
     // post here. A JSON content type and a foreign Origin are what it cannot fake.
@@ -58,6 +69,8 @@ export async function handleShopRequest(request, { enabled, identify, run }) {
   const token = sessionTokenFrom(request.headers.get('cookie'));
   const who = token ? await identify(token) : null;
   if (!who) return refuse(401, 'INVALID_SESSION');
+
+  if (listening) return enabled ? listen(who.googleSub, request) : refuse(503, 'CLOUD_OFF');
 
   // The device says whose shop it is holding. After signing in with another
   // account, one shop's sales must not land in the other's copy.

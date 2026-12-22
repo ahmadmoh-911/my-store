@@ -81,8 +81,11 @@ export const STORES = {
  */
 export const CLOUD_SYNC_STORE = 'cloudSync';
 
+/** Each shared record as it last agreed with the server (js/shop-merge.js). */
+export const CLOUD_BASE_STORE = 'cloudBase';
+
 /** @returns {string[]} the stores that hold the shop itself. */
-export const shopStoreNames = (db) => Array.from(db.objectStoreNames).filter((name) => name !== CLOUD_SYNC_STORE);
+export const shopStoreNames = (db) => Array.from(db.objectStoreNames).filter((name) => name !== CLOUD_SYNC_STORE && name !== CLOUD_BASE_STORE);
 
 /* ------------------------------------------------------------------ *
  * Number guards
@@ -250,9 +253,13 @@ export function openDB() {
         console.log('[db] upgraded to version 6 — refunds store created');
       }
 
-      // v7 — what still has to be saved to the owner's account.
+      // v7 — what still has to be saved to the owner's account, and what the
+      // shop's devices last agreed on.
       if (!db.objectStoreNames.contains(CLOUD_SYNC_STORE)) {
         db.createObjectStore(CLOUD_SYNC_STORE, { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains(CLOUD_BASE_STORE)) {
+        db.createObjectStore(CLOUD_BASE_STORE, { keyPath: 'key' });
       }
 
       console.log('[db] upgraded to version', e.oldVersion, '→', DB_VERSION);
@@ -936,7 +943,7 @@ export async function createSale(sale) {
   // lines (see below): the price of each line is the selling price of the batch
   // it actually consumed, so the subtotal cannot be known until the batches are.
   const discountValue = nonNeg(sale.discountValue);
-  const receiptNo = sale.receiptNo || nextReceiptNo(sale.receiptSeq);
+  const receiptNo = sale.receiptNo || nextReceiptNo(sale.receiptSeq, sale.receiptLetter);
 
   let stored = null;
   await multiTx([STORES.sales, STORES.products, STORES.stockBatches], 'readwrite', (store, t, fail) => {
@@ -2442,8 +2449,26 @@ function round2(n) {
   return Number(microToAgorot(toMicro(n))) / 100;
 }
 
-/** Receipt numbers restart daily: 0001, 0002 … per day. */
-function nextReceiptNo(seq) {
+/**
+ * Receipt numbers restart daily: 0001, 0002 … per day. A shop's second device
+ * writes B0001, its third C0001, so two devices that cannot reach each other
+ * never print the same number. The first device's numbers carry no letter.
+ */
+const letterMark = (letter) => (!letter || letter === 'A' ? '' : letter);
+
+/** The last number this device used on `day` (YYYY-MM-DD), 0 when none. */
+export function lastReceiptSeq(sales, letter, day) {
+  const start = `${day.replace(/-/g, '')}-${letterMark(letter)}`;
+  let last = 0;
+  for (const { receiptNo } of sales) {
+    if (typeof receiptNo !== 'string' || !receiptNo.startsWith(start)) continue;
+    const digits = receiptNo.slice(start.length);
+    if (/^\d+$/.test(digits)) last = Math.max(last, Number(digits));
+  }
+  return last;
+}
+
+function nextReceiptNo(seq, letter) {
   // The date half must use the same local-day convention as everything else —
   // seed.js already builds its numbers with isoDate(). Slicing toISOString()
   // here would stamp a UTC day, so a sale made shortly after local midnight
@@ -2451,5 +2476,5 @@ function nextReceiptNo(seq) {
   // the new day.
   const day = dayKeyOf(new Date()).replace(/-/g, '');
   const n = String((seq || 0) + 1).padStart(4, '0');
-  return `${day}-${n}`;
+  return `${day}-${letterMark(letter)}${n}`;
 }

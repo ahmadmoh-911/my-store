@@ -39,5 +39,10 @@ export const cloudClient = {
   push: (body, account) => call('push', { body, account }),
   commit: (body, account) => call('commit', { body, account }),
   pull: (body, account) => call('pull', { body, account }),
+  join: (body, account) => call('join', { body, account }),
+  dismiss: (body, account) => call('dismiss', { body, account }),
+  leave: (body, account) => call('leave', { body, account }),
+  /** @returns {WebSocket} */
+  listen: () => new WebSocket(new URL(`${resolveClientBase('shop')}/live`, location.href).href.replace(/^http/, 'ws')),
   remove: (account) => call('remove', { body: {}, account }),
 };

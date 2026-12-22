@@ -163,7 +163,33 @@ export class ShopData extends DurableObject {
       sql: ctx.storage.sql,
       transaction: (fn) => ctx.storage.transactionSync(fn),
       size: () => ctx.storage.sql.databaseSize,
+      changed: (event) => this.tell(event),
     });
+    // Answered by the runtime while the object sleeps.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+  }
+
+  /** Tells every open device that there is something to fetch. */
+  tell(event) {
+    const text = JSON.stringify(event);
+    for (const socket of this.ctx.getWebSockets()) {
+      try {
+        socket.send(text);
+      } catch {
+        /* closing; that device asks again when it reconnects */
+      }
+    }
+  }
+
+  /** A device listening for changes. Hibernates: an idle socket costs nothing. */
+  async fetch() {
+    const { 0: client, 1: server } = new WebSocketPair();
+    this.ctx.acceptWebSocket(server);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  webSocketClose(socket) {
+    try { socket.close(); } catch { /* already closed */ }
   }
 
   async run(operation, text) {
@@ -191,6 +217,7 @@ export default {
           enabled: env.STOREHUB_CLOUD_SAVE === 'on',
           identify: (token) => env.STORE.get(env.STORE.idFromName('storehub')).identify(token),
           run: (googleSub, operation, text) => env.SHOPS.get(env.SHOPS.idFromName(googleSub)).run(operation, text),
+          listen: (googleSub, req) => env.SHOPS.get(env.SHOPS.idFromName(googleSub)).fetch(req),
         });
       } catch (err) {
         console.error('shop request failed', err && err.message);
