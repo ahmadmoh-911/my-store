@@ -332,6 +332,27 @@ export async function deleteBackupFile(options) {
   }
 }
 
+/**
+ * Moves a file to the Drive trash, where Google keeps it for 30 days.
+ *
+ * @param {{token: string, fileId: string, fetchImpl?: Function}} options
+ * @returns {Promise<void>}
+ */
+export async function trashBackupFile(options) {
+  const fetchImpl = resolveFetch(options);
+  const res = await fetchImpl(`${DRIVE_API}/files/${encodeURIComponent(options.fileId)}`, {
+    method: 'PATCH',
+    headers: { authorization: `Bearer ${options.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ trashed: true }),
+  });
+  if (!res.ok && res.status !== 404) {
+    throw new DriveError('تعذّر نقل النسخة القديمة إلى سلة المهملات', {
+      status: res.status,
+      detail: await readError(res),
+    });
+  }
+}
+
 /* ------------------------------------------------------------------ *
  * Replacement — the safety protocol
  * ------------------------------------------------------------------ */
@@ -345,7 +366,8 @@ export async function deleteBackupFile(options) {
  *   1. list what is there now, so the previous backup is known by id;
  *   2. upload the new file;
  *   3. verify it — Drive must report a file, not trashed, of the right size;
- *   4. only then delete the previous one.
+ *   4. only then remove the previous one: this device's own is deleted, another
+ *      device's goes to the Drive trash, where the owner can still get it back.
  *
  * Between 1 and 2 it refuses (`OTHER_DEVICE_BACKUP`) when the folder holds a
  * backup and none of its files is `knownFileId`, the one this device last wrote
@@ -408,7 +430,8 @@ export async function publishLatestBackup(options) {
   // 4 · the replacement is proven; the old copy can finally go.
   for (const file of [...previous, ...stale]) {
     if (file.id === uploaded.id) continue;
-    await deleteBackupFile({ ...options, fileId: file.id, fetchImpl });
+    const remove = file.id === options.knownFileId ? deleteBackupFile : trashBackupFile;
+    await remove({ ...options, fileId: file.id, fetchImpl });
   }
 
   return {

@@ -82,7 +82,7 @@ Result: the backup file contains **zero** data URLs. The `settings.logo` field e
   - filtered to the exact folder name + MIME type, or
   - scoped to the folder's `id` via `'folder-id' in parents`.
   No user-wide listing, no `corpora=user`, no drive-root enumeration.
-- **Verification**: after upload, `files.get` confirms the file exists, is not trashed, and its `size` matches the uploaded bytes. Only then is the previous file deleted.
+- **Verification**: after upload, `files.get` confirms the file exists, is not trashed, and its `size` matches the uploaded bytes. Only then is the previous file removed: this device's own file is deleted; another device's file goes to the Drive trash (30 days).
 
 ---
 

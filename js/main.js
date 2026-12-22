@@ -24,6 +24,8 @@ import { getEntitlement, getEntitlementMessage, needsOnlineVerification, verifyA
 import { isInterim } from './build-config.js';
 import { refreshInterimGate } from './interim-activation.js';
 import { isAuthenticatedLocally, getCurrentAccount } from './auth-client.js';
+import { watchCloudSaving } from './cloud-sync.js';
+import { announceCloudStops, offerSavedShop } from './cloud-ui.js';
 
 /* ------------------------------------------------------------------ *
  * Service worker
@@ -774,6 +776,11 @@ async function boot() {
   wireGlobalHandlers();
   wireNativeBack();
   refreshLowStockBadge();
+  if (!isInterim()) {
+    announceCloudStops();
+    watchCloudSaving();
+    offerSavedShop();
+  }
 
   console.info('[saher] ready');
 }
