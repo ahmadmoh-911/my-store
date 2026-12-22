@@ -384,6 +384,7 @@ section('2 · publishLatestBackup replaces only after the new one is proven');
   const body = JSON.stringify(envelope({ createdAt: '2026-03-08T00:00:00.000Z' }));
 
   const result = await drive.publishLatestBackup({
+    knownFileId: d.liveFileIds()[0],
     token: 'ya29.t',
     folderId: d.folderId,
     body,
@@ -414,6 +415,7 @@ section('2 · publishLatestBackup replaces only after the new one is proven');
   d.failOn({ kind: 'upload' });
 
   const err = await rejects('a failed upload throws', drive.publishLatestBackup({
+    knownFileId: d.liveFileIds()[0],
     token: 'ya29.t',
     folderId: d.folderId,
     body: JSON.stringify(envelope()),
@@ -444,6 +446,7 @@ section('2 · publishLatestBackup replaces only after the new one is proven');
   };
 
   const err = await rejects('a size mismatch is refused', drive.publishLatestBackup({
+    knownFileId: d.liveFileIds()[0],
     token: 'ya29.t',
     folderId: d.folderId,
     body: JSON.stringify(envelope()),
@@ -471,6 +474,7 @@ section('2 · publishLatestBackup replaces only after the new one is proven');
   };
 
   const err = await rejects('a trashed file is refused', drive.publishLatestBackup({
+    knownFileId: d.liveFileIds()[0],
     token: 'ya29.t',
     folderId: d.folderId,
     body: JSON.stringify(envelope()),
@@ -489,6 +493,7 @@ section('2 · publishLatestBackup replaces only after the new one is proven');
   d.failOn({ kind: 'metadata' });
 
   await rejects('an unverifiable upload throws', drive.publishLatestBackup({
+    knownFileId: d.liveFileIds()[0],
     token: 'ya29.t',
     folderId: d.folderId,
     body: JSON.stringify(envelope()),
@@ -505,6 +510,7 @@ section('2 · publishLatestBackup replaces only after the new one is proven');
   d.seedFolder();
   for (let week = 1; week <= 5; week += 1) {
     await drive.publishLatestBackup({
+      knownFileId: d.liveFileIds()[0],
       token: 'ya29.t',
       folderId: d.folderId,
       body: JSON.stringify(envelope({ createdAt: `2026-03-0${week}T00:00:00.000Z` })),
@@ -524,6 +530,7 @@ section('2 · publishLatestBackup replaces only after the new one is proven');
   const stray = d.seedFile('notes.txt', 'not a backup');
 
   await drive.publishLatestBackup({
+    knownFileId: d.liveFileIds()[0],
     token: 'ya29.t',
     folderId: d.folderId,
     body: JSON.stringify(envelope()),
@@ -532,6 +539,25 @@ section('2 · publishLatestBackup replaces only after the new one is proven');
 
   eq('both the old backup and the stray are gone', d.liveFileIds().length, 1);
   ok('the new file is the survivor', !d.liveFileIds().includes(keeper) && !d.liveFileIds().includes(stray));
+}
+
+section('2b · another device\'s backup is never replaced by default');
+
+{
+  const d = new FakeDrive();
+  d.seedFolder();
+  const theirs = d.seedFile(backup.BACKUP_FILENAME, JSON.stringify(envelope()));
+  const args = { token: 'ya29.t', folderId: d.folderId, body: JSON.stringify(envelope()), fetchImpl: d.fetch };
+
+  for (const knownFileId of [undefined, null, 'some-older-file']) {
+    const err = await rejects(`refused when this device knows ${knownFileId}`, drive.publishLatestBackup({ ...args, knownFileId }));
+    eq('with a clear code', err?.code, 'OTHER_DEVICE_BACKUP');
+  }
+  eq('the other backup is the only file', d.liveFileIds(), [theirs]);
+  ok('nothing was uploaded or deleted', d.calls.every((c) => c.kind === 'list'));
+
+  const result = await drive.publishLatestBackup({ ...args, replaceOthers: true });
+  eq('an explicit choice replaces it', d.liveFileIds(), [result.fileId]);
 }
 
 section('3 · the folder is the app\'s own, and is recreated if deleted');
@@ -690,6 +716,7 @@ section('5 · the queries are as narrow as the scope');
   d.seedFolder();
   d.seedFile(backup.BACKUP_FILENAME, JSON.stringify(envelope()));
   await drive.publishLatestBackup({
+    knownFileId: d.liveFileIds()[0],
     token: 'ya29.access-token-value',
     folderId: d.folderId,
     body: JSON.stringify(envelope()),

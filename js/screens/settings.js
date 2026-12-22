@@ -21,7 +21,7 @@ import {
 import { getAppVersion } from '../version.js';
 import { pageHead, celebrate, toast, confirmDialog } from '../components.js';
 import { navigate } from '../router.js';
-import { getBackupRecord, clearBackupRecord } from '../identity-store.js';
+import { getBackupRecord, saveBackupRecord, clearBackupRecord } from '../identity-store.js';
 import { prepareRestore, applyRestore, describeBackup, BACKUP_FOLDER_NAME } from '../backup.js';
 import {
   BACKUP_INTERVAL_DAYS,
@@ -691,7 +691,10 @@ async function boot(host) {
       // Only the local bookkeeping is cleared. The customer's file in Drive is
       // untouched — forgetting when we last backed up must never look like
       // permission to remove their backup.
+      // The file id is kept so that reconnecting is not mistaken for a new device.
+      const fileId = (await getBackupRecord())?.fileId;
       await clearBackupRecord();
+      if (fileId) await saveBackupRecord({ fileId });
       toast(wasConnected ? 'تم فصل Google Drive' : 'لم يكن Google Drive متصلاً', 'ok');
     });
   }
@@ -699,8 +702,24 @@ async function boot(host) {
   async function doDriveBackup(btn) {
     await busy(btn, 'جارٍ النسخ…', async () => {
       const { accessToken } = await getDriveAccessToken();
-      const result = await performBackup({ db: dbApi, accessToken });
-      await (await import('../identity-store.js')).saveBackupRecord({
+      const knownFileId = (await getBackupRecord())?.fileId ?? null;
+      let result;
+      try {
+        result = await performBackup({ db: dbApi, accessToken, knownFileId });
+      } catch (err) {
+        if (err?.code !== 'OTHER_DEVICE_BACKUP') throw err;
+        const yes = await confirmDialog({
+          title: 'في نسخة من جهاز ثاني',
+          message:
+            `على Google Drive نسخة من جهاز ثاني${err.detail ? ` بتاريخ ${whenText(err.detail)}` : ''}. ` +
+            'إذا كمّلت بتنحذف، وبتنحفظ بيانات هاد الجهاز مكانها. ' +
+            'إذا هاد جهاز جديد، الغِ واضغط «استعادة من Google Drive».',
+          confirmLabel: 'استبدال النسخة',
+        });
+        if (!yes) return;
+        result = await performBackup({ db: dbApi, accessToken, knownFileId, replaceOthers: true });
+      }
+      await saveBackupRecord({
         status: BACKUP_STATUS.OK,
         lastSuccessAt: result.createdAt,
         lastAttemptAt: new Date().toISOString(),
@@ -744,6 +763,9 @@ async function boot(host) {
       if (!yes) return;
 
       await applyRestore(dbApi, fetched.prepared);
+      // This device now holds what that file holds, so its next backup may
+      // replace it without asking.
+      await saveBackupRecord({ status: BACKUP_STATUS.OK, fileId: fetched.file.id });
       await celebrate({ title: 'تمت الاستعادة', sub: `${summary.products} منتج · ${summary.sales} فاتورة`, ms: 1300 });
       navigate('dashboard');
       setTimeout(() => location.reload(), 400);

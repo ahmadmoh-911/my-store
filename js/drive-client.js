@@ -347,6 +347,10 @@ export async function deleteBackupFile(options) {
  *   3. verify it — Drive must report a file, not trashed, of the right size;
  *   4. only then delete the previous one.
  *
+ * Between 1 and 2 it refuses (`OTHER_DEVICE_BACKUP`) when the folder holds a
+ * backup and none of its files is `knownFileId`, the one this device last wrote
+ * or restored, unless the caller passes `replaceOthers: true`.
+ *
  * A failure at 2 or 3 throws with the previous backup untouched and still
  * restorable. Deleting first would mean a flaky connection could take the shop's
  * only backup with it, which is the single worst outcome this feature has.
@@ -357,6 +361,8 @@ export async function deleteBackupFile(options) {
  *   body: string,
  *   name?: string,
  *   folderName?: string,
+ *   knownFileId?: string|null,
+ *   replaceOthers?: boolean,
  *   fetchImpl?: Function,
  * }} options
  * @returns {Promise<{fileId: string, folderId: string, bytes: number, replaced: string[], verified: boolean}>}
@@ -369,6 +375,16 @@ export async function publishLatestBackup(options) {
   const before = await listBackupFiles({ ...options, fetchImpl });
   const previous = before.filter((f) => f.name === name || before.length === 1);
   const stale = before.filter((f) => !previous.includes(f));
+
+  // 1b · a backup this device did not write belongs to another device of the
+  //      same account. Replacing it is the owner's decision, never a default: a
+  //      new phone would otherwise delete the shop's only good copy.
+  if (options.replaceOthers !== true && before.length > 0 && !before.some((f) => f.id === options.knownFileId)) {
+    throw new DriveError(
+      'في نسخة على Google Drive من جهاز ثاني، وما استبدلناها. إذا هاد جهاز جديد اضغط «استعادة من Google Drive». إذا بدك تحفظ بيانات هاد الجهاز مكانها اضغط «نسخ احتياطي الآن».',
+      { code: 'OTHER_DEVICE_BACKUP', detail: before[0].modifiedTime || '' },
+    );
+  }
 
   // 2 · upload. Throwing here leaves everything from step 1 in place.
   const uploaded = await uploadBackupFile({ ...options, name, fetchImpl });

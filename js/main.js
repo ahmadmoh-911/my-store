@@ -480,6 +480,19 @@ function watchLicence() {
   document.addEventListener('visibilitychange', check);
 }
 
+/**
+ * Asks the browser not to clear the shop's data when the device runs low on
+ * space. The answer changes nothing here: the shop works either way.
+ */
+async function keepStorage() {
+  try {
+    if (await navigator.storage?.persisted?.()) return;
+    await navigator.storage?.persist?.();
+  } catch (err) {
+    console.info('[boot] persistent storage not available', err);
+  }
+}
+
 async function checkEntitlementOnStartup() {
   try {
     const entitlement = await getEntitlement();
@@ -663,6 +676,7 @@ async function boot() {
 
   buildTopbar();
   paintStoreName();
+  keepStorage();
 
   // ── Licence / interim gate ───────────────────────────────────────────────
   //
