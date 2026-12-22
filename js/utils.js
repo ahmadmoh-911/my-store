@@ -185,6 +185,11 @@ export function fmtDayName(d) {
   return AR_DAYS[(d instanceof Date ? d : new Date(d)).getDay()];
 }
 
+/** The dashboard greeting for the time of day, by the device's own clock. */
+export function greeting(now = new Date()) {
+  return now.getHours() < 12 ? 'صباح الخير' : 'مساء الخير';
+}
+
 /** yyyy-mm-dd for <input type="date"> and comparisons — always LOCAL time. */
 export function isoDate(d) {
   const date = d instanceof Date ? d : new Date(d);
