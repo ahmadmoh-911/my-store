@@ -338,14 +338,8 @@ function mountEmber() {
  * ------------------------------------------------------------------ */
 
 function wireInstallPrompt() {
-  window.addEventListener('beforeinstallprompt', (e) => {
-    e.preventDefault();
-    window.__saherInstallPrompt = e;
-  });
-  window.addEventListener('appinstalled', () => {
-    window.__saherInstallPrompt = null;
-    toast('تم تثبيت التطبيق', 'ok');
-  });
+  // the offer itself is caught in js/install-capture.js, long before this runs
+  window.addEventListener('appinstalled', () => toast('تم تثبيت التطبيق', 'ok'));
 }
 
 /* ------------------------------------------------------------------ *
@@ -772,7 +766,7 @@ async function boot() {
 
   wireConnectivity();
   wireInstallPrompt();
-  setTimeout(() => import('./install-prompt.js').then((m) => m.maybeShowInstallPrompt()).catch(() => {}), 2500);
+  setTimeout(() => import('./install-prompt.js').then((m) => m.startInstallPrompt()).catch(() => {}), 2500);
   wireGlobalHandlers();
   wireNativeBack();
   refreshLowStockBadge();
